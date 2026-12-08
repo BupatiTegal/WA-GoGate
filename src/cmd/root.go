@@ -245,6 +245,9 @@ func initEnvConfig() {
 	if viper.IsSet("whatsapp_auto_love_status") {
 		config.WhatsappAutoLoveStatus = viper.GetBool("whatsapp_auto_love_status")
 	}
+	if envLogLevel := viper.GetString("whatsapp_log_level"); envLogLevel != "" {
+		config.WhatsappLogLevel = strings.ToUpper(envLogLevel)
+	}
 	if viper.IsSet("whatsapp_auto_download_media") {
 		config.WhatsappAutoDownloadMedia = viper.GetBool("whatsapp_auto_download_media")
 	}

@@ -181,6 +181,13 @@ func handleAutoMarkRead(ctx context.Context, evt *events.Message, client *whatsm
 	}
 }
 
+// isStatusBroadcastJID reports whether a chat JID is the status broadcast
+// chat. It compares user and server only, so agent/device fields on the
+// parsed JID can never break the match the way full struct equality could.
+func isStatusBroadcastJID(jid types.JID) bool {
+	return jid.User == types.StatusBroadcastJID.User && jid.Server == types.BroadcastServer
+}
+
 // statusAutoAction decides whether an incoming status message should be
 // marked viewed and/or loved under the current settings. Love implies view:
 // WhatsApp clients always view a status before reacting to it.
@@ -205,7 +212,15 @@ func handleAutoStatusViewLove(ctx context.Context, evt *events.Message, client *
 
 	msg := utils.UnwrapMessage(evt.Message)
 	isProtocol := msg.GetProtocolMessage() != nil || msg.GetSenderKeyDistributionMessage() != nil
-	view, love := statusAutoAction(evt.Info.Chat == types.StatusBroadcastJID, evt.Info.IsFromMe, isProtocol)
+	isStatusChat := isStatusBroadcastJID(evt.Info.Chat)
+	view, love := statusAutoAction(isStatusChat, evt.Info.IsFromMe, isProtocol)
+	if isStatusChat {
+		// Status volume is low, so log the decision inputs at Info: without
+		// this line a skipped status is indistinguishable from a handler
+		// that never ran when verifying WHATSAPP_AUTO_LOVE_STATUS.
+		log.Infof("Status %s from %s: auto-view=%v auto-love=%v (fromMe=%v protocol=%v)",
+			sanitizeLogText(evt.Info.ID), sanitizeLogText(evt.Info.Sender.String()), view, love, evt.Info.IsFromMe, isProtocol)
+	}
 	if !view && !love {
 		return
 	}

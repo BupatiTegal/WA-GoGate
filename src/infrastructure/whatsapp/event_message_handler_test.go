@@ -566,3 +566,26 @@ func TestStatusAutoAction(t *testing.T) {
 		})
 	}
 }
+
+func TestIsStatusBroadcastJID(t *testing.T) {
+	withDevice := types.StatusBroadcastJID
+	withDevice.Device = 3
+	cases := []struct {
+		name string
+		jid  types.JID
+		want bool
+	}{
+		{"status broadcast", types.StatusBroadcastJID, true},
+		{"status broadcast with device field", withDevice, true},
+		{"other broadcast list", types.NewJID("1234567890", types.BroadcastServer), false},
+		{"user chat", types.NewJID("6281234567890", types.DefaultUserServer), false},
+		{"group chat", types.NewJID("120363000000000000", types.GroupServer), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isStatusBroadcastJID(tc.jid); got != tc.want {
+				t.Fatalf("isStatusBroadcastJID(%s) = %v, want %v", tc.jid, got, tc.want)
+			}
+		})
+	}
+}
