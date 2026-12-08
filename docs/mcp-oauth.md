@@ -1,6 +1,6 @@
 # MCP OAuth
 
-GOWA can embed an OAuth 2.1 authorization server for its streamable-HTTP MCP endpoint. This is useful for remote MCP clients such as Claude custom connectors that cannot attach GOWA's existing Basic Auth header themselves.
+WA GoGate can embed an OAuth 2.1 authorization server for its streamable-HTTP MCP endpoint. This is useful for remote MCP clients such as Claude custom connectors that cannot attach WA GoGate's existing Basic Auth header themselves.
 
 OAuth is **disabled by default**. When it is enabled:
 
@@ -35,17 +35,17 @@ The equivalent CLI flags are:
 
 ## Claude custom connector
 
-Expose the GOWA MCP resource over HTTPS, then use the canonical MCP URL when adding the custom connector:
+Expose the WA GoGate MCP resource over HTTPS, then use the canonical MCP URL when adding the custom connector:
 
 ```text
 https://gowa.example.com/mcp
 ```
 
-Claude can dynamically register itself with GOWA and start the authorization-code flow. The browser will show GOWA's authorization page; sign in with one of the users from `APP_BASIC_AUTH`. The page displays both the registered client name and the redirect hostname before credentials are submitted.
+Claude can dynamically register itself with WA GoGate and start the authorization-code flow. The browser will show WA GoGate's authorization page; sign in with one of the users from `APP_BASIC_AUTH`. The page displays both the registered client name and the redirect hostname before credentials are submitted.
 
-GOWA implements RFC 7591 Dynamic Client Registration for compatibility with clients such as Claude. DCR is retained by the current MCP specification for backwards compatibility; GOWA does not advertise Client ID Metadata Document support until that mechanism is implemented.
+WA GoGate implements RFC 7591 Dynamic Client Registration for compatibility with clients such as Claude. DCR is retained by the current MCP specification for backwards compatibility; WA GoGate does not advertise Client ID Metadata Document support until that mechanism is implemented.
 
-Because registration is unauthenticated, GOWA limits registration documents to 16 KiB, each redirect URI to 2 KiB, new registrations to 40 per hour, and stored dynamic clients to 1,000. Registrations that remain unused for 24 hours are pruned before accepting new clients. These durable global limits protect the OAuth SQLite database across restarts. If a deployment still reaches the client cap, remove obsolete rows from `oauth_clients` during a maintenance window or replace the OAuth database to start with a new authorization-server state; deleting clients also invalidates their grants and tokens.
+Because registration is unauthenticated, WA GoGate limits registration documents to 16 KiB, each redirect URI to 2 KiB, new registrations to 40 per hour, and stored dynamic clients to 1,000. Registrations that remain unused for 24 hours are pruned before accepting new clients. These durable global limits protect the OAuth SQLite database across restarts. If a deployment still reaches the client cap, remove obsolete rows from `oauth_clients` during a maintenance window or replace the OAuth database to start with a new authorization-server state; deleting clients also invalidates their grants and tokens.
 
 ## `APP_BASE_PATH`
 
@@ -70,7 +70,7 @@ https://gowa.example.com/gowa/oauth/token
 https://gowa.example.com/gowa/oauth/register
 ```
 
-RFC 8414 and RFC 9728 use **path-insertion** well-known URLs, not `APP_BASE_PATH/.well-known/...` URLs. The reverse proxy must therefore route these root paths to GOWA:
+RFC 8414 and RFC 9728 use **path-insertion** well-known URLs, not `APP_BASE_PATH/.well-known/...` URLs. The reverse proxy must therefore route these root paths to WA GoGate:
 
 ```text
 https://gowa.example.com/.well-known/oauth-authorization-server/gowa
@@ -83,7 +83,7 @@ The MCP `401 Unauthorized` challenge includes the exact protected-resource metad
 
 The configured issuer and resource are the **public** URLs seen by the MCP client, not the container's internal address. For example, do not configure `http://gowa:3000` when the public endpoint is `https://gowa.example.com`.
 
-If Cloudflare Access, an authentication proxy, or a bot challenge sits in front of GOWA, make sure it does not replace the OAuth/MCP responses with its own interactive login or challenge. Claude must be able to reach:
+If Cloudflare Access, an authentication proxy, or a bot challenge sits in front of WA GoGate, make sure it does not replace the OAuth/MCP responses with its own interactive login or challenge. Claude must be able to reach:
 
 - the RFC well-known metadata paths;
 - `<issuer>/oauth/register`;
@@ -93,7 +93,7 @@ If Cloudflare Access, an authentication proxy, or a bot challenge sits in front 
 
 TLS termination at the reverse proxy is fine; `MCP_OAUTH_ISSUER_URL` and `MCP_OAUTH_RESOURCE_URL` must still describe their externally reachable HTTPS forms.
 
-The authorization form validates the same Basic Auth credentials as the rest of GOWA. Internet-facing deployments should apply per-IP failed-login rate limiting and logging at the reverse proxy for `<issuer>/oauth/authorize`, just as they should for the normal Basic Auth surface.
+The authorization form validates the same Basic Auth credentials as the rest of WA GoGate. Internet-facing deployments should apply per-IP failed-login rate limiting and logging at the reverse proxy for `<issuer>/oauth/authorize`, just as they should for the normal Basic Auth surface.
 
 ## Security model
 
@@ -111,11 +111,11 @@ The implementation intentionally uses opaque tokens rather than JWTs:
 - the OAuth `resource` value is bound to the canonical MCP resource at authorization and checked when access tokens are used; token requests may omit `resource`, in which case the resource bound to the code or refresh-token family is used, while a supplied value must match;
 - successful authorization responses include RFC 9207 `iss` for authorization-server mix-up protection.
 
-At REST startup, GOWA revokes stored authorization codes, access tokens, and refresh tokens for usernames absent from `APP_BASIC_AUTH`. This also applies when MCP or OAuth is disabled and the configured OAuth database already exists. An empty account list on a permitted REST-only startup revokes every account's grants. OAuth-enabled startup still requires a valid account configuration.
+At REST startup, WA GoGate revokes stored authorization codes, access tokens, and refresh tokens for usernames absent from `APP_BASIC_AUTH`. This also applies when MCP or OAuth is disabled and the configured OAuth database already exists. An empty account list on a permitted REST-only startup revokes every account's grants. OAuth-enabled startup still requires a valid account configuration.
 
-After GOWA observes a removal, adding the username again requires fresh authorization. During rolling updates, each instance checks grant subjects against its own account list. After the last instance using the old account list stops, start GOWA with the reduced list against each persistent OAuth database before restoring the username. This revokes any grants issued during the rollout. A removal and re-addition between startups leaves GOWA with no record of the change. If the stored grants cannot be reconciled, startup fails before the server accepts requests.
+After WA GoGate observes a removal, adding the username again requires fresh authorization. During rolling updates, each instance checks grant subjects against its own account list. After the last instance using the old account list stops, start WA GoGate with the reduced list against each persistent OAuth database before restoring the username. This revokes any grants issued during the rollout. A removal and re-addition between startups leaves WA GoGate with no record of the change. If the stored grants cannot be reconciled, startup fails before the server accepts requests.
 
-Expired authorization codes and tokens are removed opportunistically during OAuth writes so their rows do not accumulate indefinitely. A rotated refresh token is kept for at most one more refresh-token lifetime (30 days) after it expires, and only while its family still has a live token, so replaying it still revokes that family. SQLite can reuse the freed pages; shrinking the file itself still requires normal SQLite maintenance such as `VACUUM` while GOWA is stopped.
+Expired authorization codes and tokens are removed opportunistically during OAuth writes so their rows do not accumulate indefinitely. A rotated refresh token is kept for at most one more refresh-token lifetime (30 days) after it expires, and only while its family still has a live token, so replaying it still revokes that family. SQLite can reuse the freed pages; shrinking the file itself still requires normal SQLite maintenance such as `VACUUM` while WA GoGate is stopped.
 
 No OAuth token is accepted as authentication for the normal REST/UI routes. OAuth only extends the MCP authentication surface.
 

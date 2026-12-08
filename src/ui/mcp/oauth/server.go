@@ -97,7 +97,7 @@ var authorizeTemplate = template.Must(template.New("oauth-authorize").Parse(`<!d
 </head>
 <body>
   <h1>Authorize {{.ClientName}}</h1>
-  <p>Sign in with an existing GOWA Basic Auth account to allow this MCP client to access WhatsApp through GOWA.</p>
+  <p>Sign in with an existing WA GoGate Basic Auth account to allow this MCP client to access WhatsApp through WA GoGate.</p>
   {{if .LocalRedirect}}<p>After authorization, you'll return to <strong>{{.ClientName}}</strong> on this device (<strong>{{.RedirectTarget}}</strong>).</p>
   {{else}}<p>After authorization, you'll continue to <strong>{{.RedirectTarget}}</strong>.</p>{{end}}
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
@@ -301,7 +301,7 @@ func (s *Server) protectedResourceMetadata(c fiber.Ctx) error {
 		"authorization_servers":    []string{s.issuer.String()},
 		"bearer_methods_supported": []string{"header"},
 		"scopes_supported":         []string{defaultScope},
-		"resource_name":            "GOWA MCP",
+		"resource_name":            "WA GoGate MCP",
 	})
 }
 
@@ -586,7 +586,7 @@ func (s *Server) mcpUnauthorized(c fiber.Ctx, advertiseBasic, invalidBearer bool
 	}
 	c.Set(fiber.HeaderWWWAuthenticate, challenge)
 	if advertiseBasic {
-		c.Append(fiber.HeaderWWWAuthenticate, `Basic realm="GOWA MCP"`)
+		c.Append(fiber.HeaderWWWAuthenticate, `Basic realm="WA GoGate MCP"`)
 	}
 	s.setNoStore(c)
 	return c.SendStatus(fiber.StatusUnauthorized)

@@ -176,7 +176,7 @@ func reuploadedMediaQuery(directPath string, fileEncSHA256 []byte, mediaType wha
 }
 
 // reuploadedMediaMMSType mirrors whatsmeow's media type to MMS type mapping
-// for the media kinds GOWA downloads.
+// for the media kinds WA GoGate downloads.
 var reuploadedMediaMMSType = map[whatsmeow.MediaType]string{
 	whatsmeow.MediaImage:    "image",
 	whatsmeow.MediaAudio:    "audio",

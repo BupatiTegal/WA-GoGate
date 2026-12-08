@@ -1,4 +1,4 @@
-// Package sysmetrics reports what an operator needs to size and watch a GOWA instance:
+// Package sysmetrics reports what an operator needs to size and watch a WA GoGate instance:
 // memory of the process and of its container, disk used by media and storages, and the
 // free space left on the volume. Everything is read from the runtime, /proc and the
 // cgroup files; nothing is sampled in the background.

@@ -95,7 +95,7 @@ var chatwootUnsignedWarning sync.Once
 // A request that carries a Chatwoot signature which does not verify is still
 // accepted when another scheme does: Chatwoot signs with the channel's own
 // secret, which an existing deployment authenticating through the URL may
-// never have copied into GOWA.
+// never have copied into WA GoGate.
 func chatwootWebhookAuthorizedWith(c fiber.Ctx, secret string) bool {
 	ok, nativeErr := chatwootWebhookVerify(c, secret)
 	if !ok {

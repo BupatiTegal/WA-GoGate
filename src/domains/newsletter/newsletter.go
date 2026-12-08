@@ -82,7 +82,7 @@ type LiveUpdatesRequest struct {
 }
 
 // LiveUpdatesSubscription describes an active live updates subscription. The
-// server grants it for a limited duration; GOWA renews it before it expires
+// server grants it for a limited duration; WA GoGate renews it before it expires
 // until it is stopped or the process exits.
 type LiveUpdatesSubscription struct {
 	NewsletterID    string `json:"newsletter_id"`

@@ -1,6 +1,6 @@
 package config
 
-// Full history sync on pairing (opt-in). By default GOWA pairs as a Chrome companion and the phone
+// Full history sync on pairing (opt-in). By default WA GoGate pairs as a Chrome companion and the phone
 // sends only the recent history bootstrap. With WhatsappFullHistorySync the companion pairs as
 // Desktop and asks the phone for the full history, as WhatsApp Desktop does. Only affects NEW
 // pairings: an already paired device keeps what it got.

@@ -58,9 +58,9 @@ var (
 
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
-	Short: "Send free whatsapp API",
-	Long: `This application is from clone https://github.com/aldinokemal/go-whatsapp-web-multidevice, 
-you can send whatsapp over http api but your whatsapp account have to be multi device version`,
+	Short: "WA GoGate — WhatsApp API gateway",
+	Long: `WA GoGate is a WhatsApp API gateway forked from GOWA (https://github.com/aldinokemal/go-whatsapp-web-multidevice).
+You can send WhatsApp messages over an HTTP API; your WhatsApp account has to be a multi-device version.`,
 }
 
 func init() {
@@ -144,7 +144,7 @@ func loadDeviceName(cmd *cobra.Command, name string) {
 		name = config.AppOs
 	}
 	if strings.TrimSpace(name) == "" {
-		config.AppOs = "GOWA"
+		config.AppOs = "WA GoGate"
 		config.DeviceName = config.AppOs + " " + config.AppVersion
 		return
 	}
@@ -449,7 +449,7 @@ func initFlags() {
 		&config.AppOs,
 		"os", "",
 		"",
-		`Full linked device name (defaults to GOWA plus the version)`,
+		`Full linked device name (defaults to WA GoGate plus the version)`,
 	)
 	rootCmd.PersistentFlags().StringSliceVarP(
 		&config.AppBasicAuthCredential,

@@ -19,7 +19,7 @@ type chatContactInfoGetter interface {
 }
 
 // ChatDisplayNameResolver resolves a human-readable chat label from the chat
-// metadata already stored by GOWA and the address book synced by whatsmeow.
+// metadata already stored by WA GoGate and the address book synced by whatsmeow.
 // It starts with point lookups, then switches to a contact snapshot when a
 // second distinct contact is needed. This keeps chat detail requests O(1)
 // without turning chat lists into N+1 database reads.

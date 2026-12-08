@@ -219,7 +219,7 @@ Fields commonly found inside the `payload` object:
 | `is_from_me` | boolean | Whether the message was sent by the current user                              |
 | `is_business` | boolean | `true` when an incoming message carries the sender's verified-name certificate. Omitted otherwise. A missing field does not establish whether the sender is a business. `GET /user/info` can provide additional upstream account metadata, but does not guarantee a definitive business classification. |
 | `verified_name` | string | Business name from the upstream verified-name certificate. Present only with `is_business` and when the name is non-empty. |
-| `verified_level` | string | Raw verification level reported with the certificate, as sent by WhatsApp. GOWA does not interpret this value or guarantee that it identifies an official badge. Present only with `is_business` and when WhatsApp sends it. |
+| `verified_level` | string | Raw verification level reported with the certificate, as sent by WhatsApp. WA GoGate does not interpret this value or guarantee that it identifies an official badge. Present only with `is_business` and when WhatsApp sends it. |
 
 ### Sender Display Name Resolution
 
@@ -529,7 +529,7 @@ to use canonical message IDs and sender JIDs without device suffixes.
 Chat presence events are triggered when a contact starts or stops typing (or recording audio) in a chat.
 These events use the `chat_presence` event type and are useful for implementing message batching strategies.
 
-**Note:** WhatsApp only sends chat presence updates when the client is marked as online. GOWA defaults to
+**Note:** WhatsApp only sends chat presence updates when the client is marked as online. WA GoGate defaults to
 `unavailable` on connection, but the daily presence pulse periodically marks connected devices as `available`
 and then returns them to `unavailable`.
 
@@ -919,7 +919,7 @@ Triggered when you unsubscribe from a newsletter/channel.
 ### Newsletter Message
 
 Triggered by live counter updates of a channel. WhatsApp only sends them while the device holds a live updates
-subscription for that channel: subscribe with `POST /newsletter/live-updates` (GOWA keeps renewing it). Updates usually
+subscription for that channel: subscribe with `POST /newsletter/live-updates` (WA GoGate keeps renewing it). Updates usually
 carry only counters, so `message_id`, `type` and `timestamp` are present only when WhatsApp includes them. New posts of
 followed channels are delivered as regular `message` events whose `chat_id` ends with `@newsletter`.
 

@@ -1,12 +1,12 @@
 # Media storage and cleanup
 
-GOWA currently has no age-based retention setting or cleanup endpoint for received
+WA GoGate currently has no age-based retention setting or cleanup endpoint for received
 media. Operators can remove old downloaded files manually without deleting the
 WhatsApp session or chat databases.
 
 ## Storage locations
 
-Paths are relative to GOWA's working directory: normally `src/` when running from
+Paths are relative to WA GoGate's working directory: normally `src/` when running from
 source, the directory where you start the binary, or `/app` inside Docker. The
 repository's `docker-compose.yml` mounts `./storages` and `./statics` from the
 project root into `/app/storages` and `/app/statics`.
@@ -32,15 +32,15 @@ running cleanup.
 
 Choose a retention period that allows webhook consumers and Chatwoot to finish
 copying attachments. Deletion makes previously returned local file paths and
-static URLs unavailable. It does not delete messages from WhatsApp or GOWA's chat
+static URLs unavailable. It does not delete messages from WhatsApp or WA GoGate's chat
 history. A later media download may succeed if the stored metadata and WhatsApp's
 copy are still available; do not rely on that as a backup.
 
-Pause GOWA and any other writers during cleanup, and back up files you still need.
+Pause WA GoGate and any other writers during cleanup, and back up files you still need.
 Run these commands from the directory containing the deployment's `statics/` and
 `storages/`. For the repository's Docker Compose bind mounts, this is the project
 root on the host. For named volumes or custom mounts, use their actual mounted
-directories. Restart GOWA after cleanup.
+directories. Restart WA GoGate after cleanup.
 
 The examples use GNU find on a Linux host. First preview files whose
 modification time is at least 31 full days ago (`-mtime +30` rounds down to whole
@@ -71,7 +71,7 @@ chat database is not a substitute for media retention.
 
 ## Reduce future downloads
 
-Set `WHATSAPP_AUTO_DOWNLOAD_MEDIA=false` or start GOWA with
+Set `WHATSAPP_AUTO_DOWNLOAD_MEDIA=false` or start WA GoGate with
 `rest --auto-download-media=false`, then restart the service. For Docker Compose,
 recreate the container after changing its environment so the new setting takes
 effect. This stops automatic incoming-media downloads, including the extra image

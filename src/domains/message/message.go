@@ -41,7 +41,7 @@ type MarkAsReadRequest struct {
 // requests WhatsApp's played receipt for an existing voice message.
 type MarkAsPlayedRequest = MarkAsReadRequest
 
-// Pin durations accepted by GOWA, in seconds.
+// Pin durations accepted by WA GoGate, in seconds.
 const (
 	PinDuration24Hours uint32 = 86400
 	PinDuration7Days   uint32 = 604800

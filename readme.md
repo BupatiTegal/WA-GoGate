@@ -2,18 +2,24 @@
 <!-- markdownlint-disable-next-line MD033 -->
 <div align="center">
   <!-- markdownlint-disable-next-line MD033 -->
-  <img src="gallery/gowa.svg" alt="GoWA Logo" width="200" height="200">
+  <img src="gallery/wagagate.svg" alt="WA GoGate Logo" width="200" height="200">
 
-## Go WhatsApp — Built for Efficient Memory Use
+## WA GoGate — WhatsApp API Gateway, Built for Efficient Memory Use
+
+WA GoGate is a fork of [GOWA](https://github.com/aldinokemal/go-whatsapp-web-multidevice)
+by aldinokemal, extended with sticker-pack sending, channel posting, and
+automatic status view/love settings (`WHATSAPP_AUTO_VIEW_STATUS`,
+`WHATSAPP_AUTO_LOVE_STATUS`). Upstream documentation, releases, and
+sponsorship links below refer to the original GOWA project.
 
 </div>
 
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-on%20GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/aldinokemal)
 [![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
 
-## Support GOWA
+## Support upstream GOWA
 
-**Does GOWA save you development time or power your business? Help sustain the project through GitHub Sponsors.**
+**Does GOWA save you development time or power your business? Help sustain the upstream project through GitHub Sponsors.**
 
 Sponsorship helps make time for:
 
@@ -43,7 +49,7 @@ Download:
 
 ## Documentation
 
-Read the detailed [GOWA documentation](https://gowa-docs.mintlify.site/) for setup,
+Read the detailed [upstream GOWA documentation](https://gowa-docs.mintlify.site/) for setup,
 authentication, device management, webhooks, examples, and the API reference.
 The documentation tracks `main`. Check the
 release notes and `GET /app/info` when using a pinned binary or container tag.
@@ -102,7 +108,7 @@ release notes and `GET /app/info` when using a pinned binary or container tag.
 - **Avatar errors** — `GET /user/avatar` distinguishes `404 AVATAR_NOT_SET` from `403 AVATAR_HIDDEN`. Use the error code before invalidating a cached image.
 - **Send stickers** — Automatically convert images to WebP sticker format.
   - Supports JPG, JPEG, PNG, WebP, and GIF files or URLs. Single-frame GIFs produce static stickers.
-  - Animated GIFs require FFmpeg and webpmux. GOWA uses the system packages in `/usr/bin` on Linux and the standard Homebrew bin directory on macOS. For native Windows or custom installations, set `GOWA_STICKER_FFMPEG_PATH` and `GOWA_STICKER_WEBPMUX_PATH` to the absolute paths of the respective executables. On Unix, only the owner may have write access to each resolved executable and its containing directory. GOWA fits each frame on a transparent 512×512 canvas and preserves frame timing. GIF delays shorter than 20 ms use the usual 100 ms playback delay. Input is limited to 300 frames, 40 million cumulative canvas pixels, and the configured image size. The animated WebP limits below apply to the result.
+  - Animated GIFs require FFmpeg and webpmux. WA GoGate uses the system packages in `/usr/bin` on Linux and the standard Homebrew bin directory on macOS. For native Windows or custom installations, set `GOWA_STICKER_FFMPEG_PATH` and `GOWA_STICKER_WEBPMUX_PATH` to the absolute paths of the respective executables. On Unix, only the owner may have write access to each resolved executable and its containing directory. WA GoGate fits each frame on a transparent 512×512 canvas and preserves frame timing. GIF delays shorter than 20 ms use the usual 100 ms playback delay. Input is limited to 300 frames, 40 million cumulative canvas pixels, and the configured image size. The animated WebP limits below apply to the result.
   - Automatically resizes images to 512×512 pixels.
   - Preserves transparency in PNG images.
   - **Animated WebP stickers** are supported but must meet WhatsApp requirements:
@@ -130,6 +136,9 @@ release notes and `GET /app/info` when using a pinned binary or container tag.
   - `--autoreply="Don't reply to this message"`
 - Automatically mark incoming messages as read:
   - `--auto-mark-read=true`
+- Automatically view and love incoming contact statuses:
+  - `--auto-view-status=true` marks each new status as viewed (statuses only; regular chats are untouched).
+  - `--auto-love-status=true` also reacts ❤️ to each new status (love implies view).
 - Automatically download media from incoming messages:
   - `--auto-download-media=false` disables automatic media downloads (default: `true`).
   - See [Media storage and cleanup](./docs/media-storage.md) for storage locations and manual retention commands.
@@ -263,7 +272,7 @@ To use environment variables:
 | `APP_PORT`                              | Application port                                              | `3000`                                       | `APP_PORT=8080`                               |
 | `APP_HOST`                              | Host address to bind the server                               | `0.0.0.0`                                    | `APP_HOST=127.0.0.1`                          |
 | `APP_DEBUG`                             | Enable debug logging (request paths and protocol traces can include phone numbers and device IDs) | `false`                                      | `APP_DEBUG=true`                              |
-| `APP_OS`                                | Full name for newly linked devices (`--os` overrides env)      | `GOWA <version>` when empty                  | `APP_OS=MyApp`                                |
+| `APP_OS`                                | Full name for newly linked devices (`--os` overrides env)      | `WA GoGate <version>` when empty                  | `APP_OS=MyApp`                                |
 | `APP_TIMEZONE`                          | IANA timezone for chat, message and newsletter timestamps in REST and MCP responses, as RFC3339 with that offset. `TZ` is not used; storage, webhooks and other responses stay in UTC. Flag: `--timezone` | `UTC`                                        | `APP_TIMEZONE=Europe/Paris`                   |
 | `APP_BASIC_AUTH`                        | Basic authentication credentials. Required for a non-loopback bind, with a username and password in every entry; loopback stays open for local dev | -                             | `APP_BASIC_AUTH=user1:pass1,user2:pass2`      |
 | `APP_ALLOW_UNAUTHENTICATED`             | Expose the API with no Basic Auth on a non-loopback bind (insecure; for reverse proxies) | `false`                       | `APP_ALLOW_UNAUTHENTICATED=true`              |
@@ -288,6 +297,8 @@ To use environment variables:
 | `CHAT_STORAGE_MAX_OPEN_CONNS`           | Maximum concurrent SQLite connections for chat storage        | `5`                                          | `CHAT_STORAGE_MAX_OPEN_CONNS=10`              |
 | `WHATSAPP_AUTO_REPLY`                   | Auto-reply message                                            | -                                            | `WHATSAPP_AUTO_REPLY="Auto reply message"`    |
 | `WHATSAPP_AUTO_MARK_READ`               | Auto-mark incoming messages as read                           | `false`                                      | `WHATSAPP_AUTO_MARK_READ=true`                |
+| `WHATSAPP_AUTO_VIEW_STATUS`             | Auto-mark incoming contact statuses as viewed                 | `false`                                      | `WHATSAPP_AUTO_VIEW_STATUS=true`              |
+| `WHATSAPP_AUTO_LOVE_STATUS`             | Auto-react ❤️ to incoming contact statuses (implies view)     | `false`                                      | `WHATSAPP_AUTO_LOVE_STATUS=true`              |
 | `WHATSAPP_AUTO_DOWNLOAD_MEDIA`          | Auto-download media from incoming messages                    | `true`                                       | `WHATSAPP_AUTO_DOWNLOAD_MEDIA=false`          |
 | `WHATSAPP_IGNORE_STATUS_MEDIA`          | Ignore downloading status media (status@broadcast)            | `false`                                      | `WHATSAPP_IGNORE_STATUS_MEDIA=true`           |
 | `WHATSAPP_AUTO_REJECT_CALL`             | Auto-reject incoming WhatsApp calls                           | `false`                                      | `WHATSAPP_AUTO_REJECT_CALL=true`              |
@@ -321,7 +332,7 @@ To use environment variables:
 | `CHATWOOT_IMPORT_MEDIA_WITH_REST`       | Upload direct-DB import media rows through Chatwoot REST       | `false`                                      | `CHATWOOT_IMPORT_MEDIA_WITH_REST=true`        |
 | `CHATWOOT_AUTO_CREATE`                  | Auto-create or reuse the Chatwoot API inbox at startup        | `false`                                      | `CHATWOOT_AUTO_CREATE=true`                   |
 | `CHATWOOT_INBOX_NAME`                   | Inbox name used when auto-create is enabled                   | `WhatsApp`                                   | `CHATWOOT_INBOX_NAME=WhatsApp Support`        |
-| `CHATWOOT_WEBHOOK_URL`                  | Public GOWA Chatwoot reply webhook URL                        | -                                            | `CHATWOOT_WEBHOOK_URL=https://api.example.com/chatwoot/webhook` |
+| `CHATWOOT_WEBHOOK_URL`                  | Public WA GoGate Chatwoot reply webhook URL                        | -                                            | `CHATWOOT_WEBHOOK_URL=https://api.example.com/chatwoot/webhook` |
 | `CHATWOOT_WEBHOOK_SECRET`               | Secret for incoming Chatwoot webhooks (verifies Chatwoot's signature). Empty rejects calls | -               | `CHATWOOT_WEBHOOK_SECRET=channel-webhook-secret` |
 | `CHATWOOT_WEBHOOK_ALLOW_UNSIGNED`       | Accept Chatwoot webhooks when no secret is configured (insecure) | `false`                                  | `CHATWOOT_WEBHOOK_ALLOW_UNSIGNED=true`        |
 | `CHATWOOT_WEBHOOK_SIGNATURE_TOLERANCE`  | Maximum age of a signed Chatwoot webhook's timestamp           | `5m`                                         | `CHATWOOT_WEBHOOK_SIGNATURE_TOLERANCE=2m`     |
@@ -469,10 +480,10 @@ For `whatsapp_message` actions `pin` and `unpin`, supply the chat’s `phone` an
 
 For `whatsapp_message` with `action: "download_media"`, the default `return: "path"` gives the server-local path.
 Remote clients can set `return: "content"` to receive media from the specified chat and message on the selected device.
-Content mode requires GOWA's built-in Basic Auth or MCP OAuth. Both use accounts configured in `APP_BASIC_AUTH`.
+Content mode requires WA GoGate's built-in Basic Auth or MCP OAuth. Both use accounts configured in `APP_BASIC_AUTH`.
 The result's `content` array contains a text summary followed by an image, audio, or embedded binary resource block
 with its MIME type. Clients must support the corresponding block to use the file. `structuredContent` contains only
-metadata. The inline limit is 5 MiB before Base64 encoding. GOWA rejects larger files before downloading when
+metadata. The inline limit is 5 MiB before Base64 encoding. WA GoGate rejects larger files before downloading when
 the message reports their size. Otherwise it bounds the transfer and checks the downloaded bytes. The error gives
 the media type and size, or a lower bound when the transfer stops early.
 
@@ -495,7 +506,7 @@ recipient and device ID with your own.
 ```
 
 Encode the file on the client with standard Base64. `filename` is an optional display name.
-For a document, supply a concrete MIME type such as `application/pdf`. If omitted, GOWA
+For a document, supply a concrete MIME type such as `application/pdf`. If omitted, WA GoGate
 uses the filename extension and then the bytes. Documents accept general file types. Images, video, audio, and stickers use their
 respective format checks. To send a public document by URL, pass `file_url` as the sole media
 source. The existing URL policy blocks private and loopback addresses by default.
