@@ -155,7 +155,9 @@ func (service serviceMessage) MarkAsRead(ctx context.Context, request domainMess
 	}
 
 	senderJID := client.Store.ID.ToNonAD()
-	if chatJID.Server == types.GroupServer {
+	// Status views need the status author as the receipt participant, so
+	// status@broadcast resolves the sender from chat storage like groups do.
+	if chatJID.Server == types.GroupServer || chatJID == types.StatusBroadcastJID {
 		if service.chatStorageRepo == nil {
 			return response, fmt.Errorf("cannot mark message %s as read without chat storage", request.MessageID)
 		}
