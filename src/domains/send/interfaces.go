@@ -16,6 +16,7 @@ type IMediaSender interface {
 	SendVideo(ctx context.Context, request VideoRequest) (response GenericResponse, err error)
 	SendAudio(ctx context.Context, request AudioRequest) (response GenericResponse, err error)
 	SendSticker(ctx context.Context, request StickerRequest) (response GenericResponse, err error)
+	SendStickerPack(ctx context.Context, request StickerPackRequest) (response GenericResponse, err error)
 }
 
 // IInteractionSender handles interaction message sending operations

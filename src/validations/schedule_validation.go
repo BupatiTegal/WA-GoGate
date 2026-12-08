@@ -186,7 +186,7 @@ func ValidateListSchedules(ctx context.Context, request *domainSend.ScheduleFilt
 		validation.Field(&request.Limit, validation.Min(1), validation.Max(100)),
 		validation.Field(&request.Offset, validation.Min(0)),
 		validation.Field(&request.Status, validation.In("active", "running", "paused", "completed", "failed", "cancelled")),
-		validation.Field(&request.MessageType, validation.In("text", "image", "file", "video", "audio", "sticker", "contact", "link", "location", "poll", "forward")),
+		validation.Field(&request.MessageType, validation.In("text", "image", "file", "video", "audio", "sticker", "sticker_pack", "contact", "link", "location", "poll", "forward")),
 	)
 
 	if err != nil {

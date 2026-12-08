@@ -26,6 +26,7 @@ type stubSendService struct {
 	lastAudio    *domainSend.AudioRequest
 	lastFile     *domainSend.FileRequest
 	lastSticker  *domainSend.StickerRequest
+	lastPack     *domainSend.StickerPackRequest
 	lastLocation *domainSend.LocationRequest
 	lastContact  *domainSend.ContactRequest
 	lastPoll     *domainSend.PollRequest
@@ -71,6 +72,13 @@ func (s *stubSendService) SendFile(_ context.Context, r domainSend.FileRequest) 
 func (s *stubSendService) SendSticker(_ context.Context, r domainSend.StickerRequest) (domainSend.GenericResponse, error) {
 	s.lastSticker = &r
 	return s.resp()
+}
+func (s *stubSendService) SendStickerPack(_ context.Context, r domainSend.StickerPackRequest) (domainSend.GenericResponse, error) {
+	s.lastPack = &r
+	res, err := s.resp()
+	res.StickerPackID = "pack-1"
+	res.StickerCount = len(r.StickerURLs)
+	return res, err
 }
 func (s *stubSendService) SendLocation(_ context.Context, r domainSend.LocationRequest) (domainSend.GenericResponse, error) {
 	s.lastLocation = &r
@@ -321,6 +329,27 @@ func TestHandleSendDispatch(t *testing.T) {
 		}))
 		require.NoError(t, err)
 		require.NotNil(t, svc.lastSticker)
+	})
+
+	t.Run("sticker_pack", func(t *testing.T) {
+		svc := &stubSendService{}
+		h := InitMcpSend(svc, &stubResolver{})
+		res, err := h.handleSend(deviceCtx(), callReq(map[string]any{
+			"type": "sticker_pack", "phone": "628",
+			"sticker_urls": []any{"http://x/a.png", "http://x/b.png"},
+			"cover_url":    "http://x/cover.png",
+			"pack_name":    "Cats", "publisher": "Me", "description": "Cat stickers",
+			"emojis": []any{[]any{"🔥"}, []any{"😹", "✨"}},
+		}))
+		require.NoError(t, err)
+		require.NotNil(t, svc.lastPack)
+		assert.Equal(t, []string{"http://x/a.png", "http://x/b.png"}, svc.lastPack.StickerURLs)
+		require.NotNil(t, svc.lastPack.CoverURL)
+		assert.Equal(t, "http://x/cover.png", *svc.lastPack.CoverURL)
+		assert.Equal(t, "Cats", svc.lastPack.Name)
+		assert.Equal(t, "Me", svc.lastPack.Publisher)
+		assert.Equal(t, [][]string{{"🔥"}, {"😹", "✨"}}, svc.lastPack.Emojis)
+		assert.Contains(t, resultText(t, res), "pack ID pack-1, 2 stickers")
 	})
 
 	t.Run("location", func(t *testing.T) {

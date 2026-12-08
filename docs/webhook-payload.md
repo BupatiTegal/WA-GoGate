@@ -1433,6 +1433,33 @@ With auto-download disabled:
 }
 ```
 
+### Sticker Pack Message
+
+```json
+{
+  "event": "message",
+  "device_id": "628987654321@s.whatsapp.net",
+  "payload": {
+    "id": "446AC2BAF2061B53E24CA526DBDFBD4E",
+    "chat_id": "628987654321@s.whatsapp.net",
+    "from": "628123456789@s.whatsapp.net",
+    "from_name": "John Doe",
+    "timestamp": "2025-07-13T11:09:45Z",
+    "sticker_pack": {
+      "sticker_pack_id": "cats-v1",
+      "name": "Cats",
+      "publisher": "Me",
+      "description": "Cat stickers",
+      "caption": "",
+      "sticker_count": 12,
+      "media_path": "statics/media/1752404986-cats.zip"
+    }
+  }
+}
+```
+
+`media_path` (the downloaded pack ZIP) is present only when media auto-download is enabled and the download succeeds. The stored message type is `sticker_pack`, so the ZIP can also be fetched later through the message download endpoint.
+
 ### Video Note Message
 
 ```json
@@ -1923,7 +1950,7 @@ containers. Every field is optional: a key is present only when WhatsApp sent a 
 | `entry_point_conversion_external_source` | string   | External source of the entry point                                |
 | `entry_point_conversion_external_medium` | string   | External medium of the entry point                                |
 
-**Media metadata fields** (`media_info`, for image, video, video note, audio, document and sticker messages). It
+**Media metadata fields** (`media_info`, for image, video, video note, audio, document, sticker and sticker pack messages). It
 describes the media without download URLs or keys, and is present whether or not `WHATSAPP_AUTO_DOWNLOAD_MEDIA` is
 enabled:
 
@@ -1939,6 +1966,11 @@ enabled:
 | `ptt`          | boolean  | `true` for voice notes; omitted otherwise                     |
 | `is_animated`  | boolean  | `true` for animated stickers; omitted otherwise               |
 | `gif_playback` | boolean  | `true` for videos sent as GIFs; omitted otherwise             |
+| `sticker_pack_id` | string | Sticker pack ID (sticker packs only)                         |
+| `name`         | string   | Sticker pack name (sticker packs only)                        |
+| `publisher`    | string   | Sticker pack publisher (sticker packs only)                   |
+| `description`  | string   | Sticker pack description (sticker packs only)                 |
+| `sticker_count`| integer  | Number of stickers in the pack (sticker packs only)           |
 
 **Context fields** (top level of `payload`, from `contextInfo`):
 

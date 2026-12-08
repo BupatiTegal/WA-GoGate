@@ -218,6 +218,29 @@ func TestExtractMediaMetadata(t *testing.T) {
 			},
 		},
 		{
+			name: "sticker pack",
+			msg: &waE2E.Message{StickerPackMessage: &waE2E.StickerPackMessage{
+				StickerPackID:   proto.String("cats-v1"),
+				Name:            proto.String("Cats"),
+				Publisher:       proto.String("Me"),
+				PackDescription: proto.String("Cat stickers"),
+				FileLength:      proto.Uint64(12345),
+				Stickers: []*waE2E.StickerPackMessage_Sticker{
+					{FileName: proto.String("00_a.webp")},
+					{FileName: proto.String("01_b.webp")},
+				},
+			}},
+			want: map[string]any{
+				"mime_type":       "application/zip",
+				"file_length":     uint64(12345),
+				"sticker_pack_id": "cats-v1",
+				"name":            "Cats",
+				"publisher":       "Me",
+				"description":     "Cat stickers",
+				"sticker_count":   uint32(2),
+			},
+		},
+		{
 			name: "view once image",
 			msg: &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: &waE2E.Message{
 				ImageMessage: &waE2E.ImageMessage{Mimetype: proto.String("image/jpeg")},

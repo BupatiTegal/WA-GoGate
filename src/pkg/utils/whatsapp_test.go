@@ -959,6 +959,7 @@ func TestBuildDownloadableMessageSetsDirectPath(t *testing.T) {
 		{name: "PTT", mediaType: "ptt", wantType: &waE2E.AudioMessage{}},
 		{name: "Document", mediaType: "document", wantType: &waE2E.DocumentMessage{}},
 		{name: "Sticker", mediaType: "sticker", wantType: &waE2E.StickerMessage{}},
+		{name: "StickerPack", mediaType: "sticker_pack", wantType: &waE2E.StickerPackMessage{}},
 	}
 
 	for _, tt := range tests {
@@ -990,6 +991,10 @@ func TestBuildDownloadableMessageSetsDirectPath(t *testing.T) {
 			case *waE2E.StickerMessage:
 				if _, ok := got.(*waE2E.StickerMessage); !ok {
 					t.Fatalf("message type = %T, want *waE2E.StickerMessage", got)
+				}
+			case *waE2E.StickerPackMessage:
+				if _, ok := got.(*waE2E.StickerPackMessage); !ok {
+					t.Fatalf("message type = %T, want *waE2E.StickerPackMessage", got)
 				}
 			}
 		})
@@ -1482,4 +1487,31 @@ func TestInlineDownloadFileStopsAtWireLimit(t *testing.T) {
 			require.Equal(t, size-limit-1, body.Len())
 		}
 	}
+}
+
+func TestExtractMediaInfoStickerPack(t *testing.T) {
+	msg := &waE2E.Message{StickerPackMessage: &waE2E.StickerPackMessage{
+		StickerPackID: proto.String("cats-v1"),
+		Name:          proto.String("Cats"),
+		Caption:       proto.String("for you"),
+		DirectPath:    proto.String("/v/t62.7118-24/pack.enc?ccb=11-4"),
+		MediaKey:      []byte("media-key"),
+		FileSHA256:    []byte("file-sha"),
+		FileEncSHA256: []byte("file-enc-sha"),
+		FileLength:    proto.Uint64(494052),
+	}}
+
+	mediaType, filename, mediaURL, directPath, mediaKey, fileSHA256, fileEncSHA256, fileLength := ExtractMediaInfo(msg)
+	require.Equal(t, "sticker_pack", mediaType)
+	require.True(t, strings.HasSuffix(filename, ".zip"), "filename = %q, want .zip suffix", filename)
+	require.Equal(t, "", mediaURL)
+	require.Equal(t, "/v/t62.7118-24/pack.enc?ccb=11-4", directPath)
+	require.Equal(t, []byte("media-key"), mediaKey)
+	require.Equal(t, []byte("file-sha"), fileSHA256)
+	require.Equal(t, []byte("file-enc-sha"), fileEncSHA256)
+	require.EqualValues(t, 494052, fileLength)
+	require.Equal(t, "for you", ExtractMessageTextFromProto(msg))
+
+	msg.StickerPackMessage.Caption = nil
+	require.Equal(t, "Cats", ExtractMessageTextFromProto(msg))
 }

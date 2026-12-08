@@ -148,6 +148,8 @@ func (s *ScheduleService) validateScheduledPayload(ctx context.Context, messageT
 		err = validations.ValidateSendAudio(ctx, request.(domainSend.AudioRequest))
 	case "sticker":
 		err = validations.ValidateSendSticker(ctx, request.(domainSend.StickerRequest))
+	case "sticker_pack":
+		err = validations.ValidateSendStickerPack(ctx, request.(domainSend.StickerPackRequest))
 	case "contact":
 		err = validations.ValidateSendContact(ctx, request.(domainSend.ContactRequest))
 	case "link":
@@ -759,6 +761,44 @@ func (s *ScheduleService) dispatch(ctx context.Context, job *domainChatStorage.S
 			cleanup = form.cleanup
 		}
 		return s.base.SendSticker(ctx, req)
+	case "sticker_pack":
+		var req domainSend.StickerPackRequest
+		if err := json.Unmarshal([]byte(job.PayloadJSON), &req); err != nil {
+			return domainSend.GenericResponse{}, fmt.Errorf("%w: %w", errScheduledPayload, err)
+		}
+		var cleanups []func()
+		cleanup = func() {
+			for _, fn := range cleanups {
+				fn()
+			}
+		}
+		var stickers []*multipart.FileHeader
+		for i := 0; ; i++ {
+			field := fmt.Sprintf("sticker_%d", i)
+			if _, ok := assets[field]; !ok {
+				break
+			}
+			form, err := hydrateAsset(assets[field], field)
+			if err != nil {
+				return domainSend.GenericResponse{}, fmt.Errorf("%w: %w", errScheduledPayload, err)
+			}
+			if form != nil {
+				stickers = append(stickers, form.Header)
+				cleanups = append(cleanups, form.cleanup)
+			}
+		}
+		if len(stickers) > 0 {
+			req.Stickers = stickers
+		}
+		coverForm, err := hydrateAsset(assets["cover"], "cover")
+		if err != nil {
+			return domainSend.GenericResponse{}, fmt.Errorf("%w: %w", errScheduledPayload, err)
+		}
+		if coverForm != nil {
+			req.Cover = coverForm.Header
+			cleanups = append(cleanups, coverForm.cleanup)
+		}
+		return s.base.SendStickerPack(ctx, req)
 	case "contact":
 		var req domainSend.ContactRequest
 		if err := json.Unmarshal([]byte(job.PayloadJSON), &req); err != nil {
@@ -884,6 +924,20 @@ func (s *scheduledSendService) SendSticker(ctx context.Context, req domainSend.S
 		return s.base.SendSticker(ctx, req)
 	}
 	return s.scheduler.Create(ctx, "sticker", req.Phone, "Sticker", req.ScheduleOptions, req, []scheduledAssetInput{{Field: "sticker", Header: req.Sticker}})
+}
+func (s *scheduledSendService) SendStickerPack(ctx context.Context, req domainSend.StickerPackRequest) (domainSend.GenericResponse, error) {
+	if !req.IsScheduled() {
+		return s.base.SendStickerPack(ctx, req)
+	}
+	assets := []scheduledAssetInput{{Field: "cover", Header: req.Cover}}
+	for i, sticker := range req.Stickers {
+		assets = append(assets, scheduledAssetInput{Field: fmt.Sprintf("sticker_%d", i), Header: sticker})
+	}
+	summary := req.Name
+	if summary == "" {
+		summary = "Sticker Pack"
+	}
+	return s.scheduler.Create(ctx, "sticker_pack", req.Phone, summary, req.ScheduleOptions, req, assets)
 }
 func (s *scheduledSendService) SendContact(ctx context.Context, req domainSend.ContactRequest) (domainSend.GenericResponse, error) {
 	if !req.IsScheduled() {

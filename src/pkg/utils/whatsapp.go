@@ -249,6 +249,16 @@ func ExtractMessageTextFromProto(msg *waE2E.Message) string {
 		return doc.GetCaption()
 	}
 
+	// Check for sticker pack: caption when present, else the pack name
+	if pack := msg.GetStickerPackMessage(); pack != nil {
+		if pack.GetCaption() != "" {
+			return pack.GetCaption()
+		}
+		if pack.GetName() != "" {
+			return pack.GetName()
+		}
+	}
+
 	// Check for business messages (template, interactive, buttons, list,
 	// product, order) and the button/list replies to them
 	if text := extractBusinessMessageText(msg); text != "" {
@@ -395,6 +405,14 @@ func ExtractMediaInfo(msg *waE2E.Message) (mediaType string, filename string, me
 			sticker.GetFileEncSHA256(), sticker.GetFileLength()
 	}
 
+	// Check for sticker pack message (a ZIP archive; it has no URL field)
+	if pack := msg.GetStickerPackMessage(); pack != nil {
+		filename = GenerateMediaFilename("sticker_pack", "zip", pack.GetName())
+		return "sticker_pack", filename,
+			"", pack.GetDirectPath(), pack.GetMediaKey(), pack.GetFileSHA256(),
+			pack.GetFileEncSHA256(), pack.GetFileLength()
+	}
+
 	return "", "", "", "", nil, nil, nil, 0
 }
 
@@ -516,6 +534,8 @@ func defaultStoredMediaMimeType(mediaType, filename string) string {
 		return "video/mp4"
 	case "sticker":
 		return "image/webp"
+	case "sticker_pack":
+		return "application/zip"
 	case "document":
 		ext := strings.ToLower(filepath.Ext(filename))
 		if mimeType, ok := knownDocumentMIMEByExtension[ext]; ok {
@@ -746,6 +766,14 @@ func BuildDownloadableMessage(mediaType, mediaURL, directPath, filename string, 
 			FileLength:    proto.Uint64(fileLength),
 			Mimetype:      mimeType,
 		}, nil
+	case "sticker_pack":
+		return &waE2E.StickerPackMessage{
+			DirectPath:    proto.String(resolvedDirectPath),
+			MediaKey:      mediaKey,
+			FileSHA256:    fileSHA256,
+			FileEncSHA256: fileEncSHA256,
+			FileLength:    proto.Uint64(fileLength),
+		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported media type: %s", mediaType)
 	}
@@ -785,6 +813,8 @@ func ExtractContextInfo(msg *waE2E.Message) *waE2E.ContextInfo {
 		return msg.GetDocumentMessage().GetContextInfo()
 	case msg.GetStickerMessage() != nil:
 		return msg.GetStickerMessage().GetContextInfo()
+	case msg.GetStickerPackMessage() != nil:
+		return msg.GetStickerPackMessage().GetContextInfo()
 	case msg.GetContactMessage() != nil:
 		return msg.GetContactMessage().GetContextInfo()
 	case msg.GetLocationMessage() != nil:
@@ -1253,6 +1283,10 @@ func describeExtractedMedia(storageLocation string, mediaFile whatsmeow.Download
 	case *waE2E.StickerMessage:
 		extractedMedia.MimeType = media.GetMimetype()
 		mediaKind = "sticker"
+	case *waE2E.StickerPackMessage:
+		extractedMedia.MimeType = "application/zip"
+		extractedMedia.Caption = media.GetCaption()
+		mediaKind = "sticker_pack"
 	case *waE2E.DocumentMessage:
 		extractedMedia.MimeType = media.GetMimetype()
 		extractedMedia.Caption = media.GetCaption()

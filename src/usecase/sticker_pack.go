@@ -1,0 +1,358 @@
+package usecase
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"mime/multipart"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
+	domainSend "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/send"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/whatsapp"
+	pkgError "github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/error"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/utils"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/validations"
+	"github.com/disintegration/imaging"
+	"github.com/google/uuid"
+	"github.com/sirupsen/logrus"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+// Sticker pack wire format, verified against the whatsmeow version pinned in
+// go.mod (proto/waE2E StickerPackMessage and StickerPackMessage_Sticker,
+// download.go MediaStickerPack "WhatsApp Sticker Pack Keys" / MMS type
+// "sticker-pack") and a StickerPackMessage captured from a WhatsApp client
+// (WhiskeySockets/Baileys#1354): the pack archive is a stored (uncompressed)
+// ZIP holding one WebP per sticker plus the tray icon, sticker file names
+// carry the sticker's SHA-256, and stickerPackSize is the sum of the archive
+// entry sizes while fileLength is the archive length.
+const (
+	stickerPackTraySize      = 96
+	stickerPackThumbnailSize = 252
+
+	defaultStickerPackName = "Sticker Pack"
+	defaultStickerEmoji    = "✨"
+)
+
+// stickerPackThumbnailUpload uploads the pack thumbnail encrypted with the
+// pack media key under the "WhatsApp Sticker Pack Thumbnail Keys" HKDF info
+// (MMS type "thumbnail-sticker-pack"), which is how WhatsApp clients derive
+// the thumbnail keys from StickerPackMessage.MediaKey. The pinned whatsmeow
+// cannot do this through its public API: Upload (upload.go) always generates
+// a fresh media key, and the media-connection query behind rawUpload is
+// private (mediaconn.go). Until whatsmeow exposes a key-reusing upload, the
+// seam stays nil and packs send without a thumbnail; clients then render the
+// pack preview from the archive's tray icon after download.
+type stickerPackThumbnailUpload func(ctx context.Context, client *whatsmeow.Client, thumbnail []byte, mediaKey []byte, recipient types.JID) (whatsmeow.UploadResponse, error)
+
+// packSticker is one converted sticker ready for the pack archive.
+type packSticker struct {
+	webp               []byte
+	animated           bool
+	emojis             []string
+	accessibilityLabel string
+}
+
+// stickerPackFileName names a pack member the way WhatsApp clients do: the
+// sticker index plus the URL-escaped base64 SHA-256 of its WebP bytes.
+func stickerPackFileName(index int, webp []byte) string {
+	sum := sha256.Sum256(webp)
+	return fmt.Sprintf("%02d_%s.webp", index, url.QueryEscape(base64.StdEncoding.EncodeToString(sum[:])))
+}
+
+type builtStickerPack struct {
+	zipBytes         []byte
+	packSize         uint64 // sum of archive entry sizes
+	fileNames        []string
+	trayIconFileName string
+}
+
+// buildStickerPackZip packs the stickers and tray icon into the stored ZIP
+// archive a StickerPackMessage carries. Entries keep sticker order, with the
+// tray icon last.
+func buildStickerPackZip(packID string, stickers []packSticker, trayPNG []byte) (*builtStickerPack, error) {
+	if len(stickers) == 0 {
+		return nil, pkgError.ValidationError("sticker pack must contain at least one sticker")
+	}
+	built := &builtStickerPack{trayIconFileName: packID + ".png"}
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	modified := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	writeEntry := func(name string, data []byte) error {
+		header := &zip.FileHeader{Name: name, Method: zip.Store, Modified: modified}
+		writer, err := archive.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		if _, err := writer.Write(data); err != nil {
+			return err
+		}
+		built.packSize += uint64(len(data))
+		return nil
+	}
+	for i, sticker := range stickers {
+		name := stickerPackFileName(i, sticker.webp)
+		if err := writeEntry(name, sticker.webp); err != nil {
+			return nil, pkgError.InternalServerError(fmt.Sprintf("failed to pack sticker %d: %v", i+1, err))
+		}
+		built.fileNames = append(built.fileNames, name)
+	}
+	if err := writeEntry(built.trayIconFileName, trayPNG); err != nil {
+		return nil, pkgError.InternalServerError(fmt.Sprintf("failed to pack tray icon: %v", err))
+	}
+	if err := archive.Close(); err != nil {
+		return nil, pkgError.InternalServerError(fmt.Sprintf("failed to finish sticker pack archive: %v", err))
+	}
+	built.zipBytes = buf.Bytes()
+	return built, nil
+}
+
+// stickerPackTrayPNG renders the 96x96 PNG tray icon WhatsApp shows for the
+// pack in the sticker tray.
+func stickerPackTrayPNG(cover image.Image) ([]byte, error) {
+	squared := padImageSquare(utils.FitBox(cover, stickerPackTraySize, stickerPackTraySize), stickerPackTraySize)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, squared); err != nil {
+		return nil, pkgError.InternalServerError(fmt.Sprintf("failed to encode tray icon: %v", err))
+	}
+	return buf.Bytes(), nil
+}
+
+// stickerPackThumbnailJPEG renders the 252x252 JPEG preview shown on the
+// pack message before the archive downloads. Transparency is flattened onto
+// white, matching how the preview card presents the cover.
+func stickerPackThumbnailJPEG(cover image.Image) ([]byte, error) {
+	squared := padImageSquare(utils.FitBox(cover, stickerPackThumbnailSize, stickerPackThumbnailSize), stickerPackThumbnailSize)
+	flattened := imaging.PasteCenter(imaging.New(stickerPackThumbnailSize, stickerPackThumbnailSize, color.White), squared)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, flattened, &jpeg.Options{Quality: 80}); err != nil {
+		return nil, pkgError.InternalServerError(fmt.Sprintf("failed to encode sticker pack thumbnail: %v", err))
+	}
+	return buf.Bytes(), nil
+}
+
+func (service serviceSend) SendStickerPack(ctx context.Context, request domainSend.StickerPackRequest) (response domainSend.GenericResponse, err error) {
+	err = validations.ValidateSendStickerPack(ctx, request)
+	if err != nil {
+		return response, err
+	}
+
+	client := whatsapp.ClientFromContext(ctx)
+	if client == nil {
+		return response, pkgError.ErrWaCLI
+	}
+
+	dataWaRecipient, err := service.recipientJID(client, request.Phone)
+	if err != nil {
+		return response, err
+	}
+
+	base, err := filepath.Abs(config.PathSendItems)
+	if err != nil {
+		return response, pkgError.InternalServerError(fmt.Sprintf("failed to resolve sticker pack directory: %v", err))
+	}
+	dir, err := os.MkdirTemp(base, "stickerpack_")
+	if err != nil {
+		return response, pkgError.InternalServerError(fmt.Sprintf("failed to create sticker pack directory: %v", err))
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			logrus.Warnf("Failed to clean up sticker pack directory: %v", err)
+		}
+	}()
+
+	type stickerSource struct {
+		file *multipart.FileHeader
+		url  string
+	}
+	sources := make([]stickerSource, 0, request.StickerCount())
+	for _, file := range request.Stickers {
+		sources = append(sources, stickerSource{file: file})
+	}
+	for _, stickerURL := range request.StickerURLs {
+		sources = append(sources, stickerSource{url: stickerURL})
+	}
+
+	stickers := make([]packSticker, 0, len(sources))
+	for i, source := range sources {
+		sub := filepath.Join(dir, fmt.Sprintf("sticker-%02d", i))
+		if err := os.MkdirAll(sub, 0700); err != nil {
+			return response, pkgError.InternalServerError(fmt.Sprintf("failed to create sticker directory: %v", err))
+		}
+		inputPath := filepath.Join(sub, "input")
+		if err := saveStickerSource(ctx, source.file, source.url, inputPath); err != nil {
+			return response, err
+		}
+		webp, animated, _, _, err := convertStickerInput(ctx, sub, inputPath, true)
+		if err != nil {
+			if _, ok := err.(pkgError.ValidationError); ok {
+				return response, pkgError.ValidationError(fmt.Sprintf("sticker %d: %s", i+1, err.Error()))
+			}
+			return response, err
+		}
+		emojis := []string{defaultStickerEmoji}
+		if i < len(request.Emojis) && len(request.Emojis[i]) > 0 {
+			emojis = request.Emojis[i]
+		}
+		label := ""
+		if i < len(request.AccessibilityLabels) {
+			label = request.AccessibilityLabels[i]
+		}
+		stickers = append(stickers, packSticker{webp: webp, animated: animated, emojis: emojis, accessibilityLabel: label})
+	}
+
+	coverImage, err := stickerPackCoverImage(ctx, dir, request)
+	if err != nil {
+		return response, err
+	}
+	trayPNG, err := stickerPackTrayPNG(coverImage)
+	if err != nil {
+		return response, err
+	}
+	thumbnailJPEG, err := stickerPackThumbnailJPEG(coverImage)
+	if err != nil {
+		logrus.Warnf("Sticker pack thumbnail generation failed, sending pack without thumbnail: %v", err)
+		thumbnailJPEG = nil
+	}
+
+	packID := strings.TrimSpace(request.PackID)
+	if packID == "" {
+		packID = uuid.NewString()
+	}
+	built, err := buildStickerPackZip(packID, stickers, trayPNG)
+	if err != nil {
+		return response, err
+	}
+	if int64(len(built.zipBytes)) > config.WhatsappSettingMaxFileSize {
+		return response, pkgError.ValidationError(fmt.Sprintf("sticker pack archive exceeds the configured file size limit (%d bytes)", len(built.zipBytes)))
+	}
+
+	uploaded, err := service.uploadMedia(ctx, client, whatsmeow.MediaStickerPack, built.zipBytes, dataWaRecipient)
+	if err != nil {
+		return response, pkgError.WaUploadMediaError(fmt.Sprintf("failed to upload sticker pack: %v", err))
+	}
+
+	name := strings.TrimSpace(request.Name)
+	if name == "" {
+		name = defaultStickerPackName
+	}
+	packMsg := &waE2E.StickerPackMessage{
+		StickerPackID:     proto.String(packID),
+		Name:              proto.String(name),
+		Publisher:         proto.String(request.Publisher),
+		FileLength:        proto.Uint64(uploaded.FileLength),
+		FileSHA256:        uploaded.FileSHA256,
+		FileEncSHA256:     uploaded.FileEncSHA256,
+		MediaKey:          uploaded.MediaKey,
+		DirectPath:        proto.String(uploaded.DirectPath),
+		PackDescription:   proto.String(request.Description),
+		MediaKeyTimestamp: proto.Int64(time.Now().Unix()),
+		TrayIconFileName:  proto.String(built.trayIconFileName),
+		StickerPackSize:   proto.Uint64(built.packSize),
+		StickerPackOrigin: waE2E.StickerPackMessage_USER_CREATED.Enum(),
+	}
+	if request.Caption != "" {
+		packMsg.Caption = proto.String(request.Caption)
+	}
+	for i, sticker := range stickers {
+		packMsg.Stickers = append(packMsg.Stickers, &waE2E.StickerPackMessage_Sticker{
+			FileName:           proto.String(built.fileNames[i]),
+			IsAnimated:         proto.Bool(sticker.animated),
+			Emojis:             sticker.emojis,
+			AccessibilityLabel: proto.String(sticker.accessibilityLabel),
+			IsLottie:           proto.Bool(false),
+			Mimetype:           proto.String("image/webp"),
+		})
+	}
+
+	if thumbnailJPEG != nil {
+		service.attachStickerPackThumbnail(ctx, client, packMsg, thumbnailJPEG, uploaded.MediaKey, dataWaRecipient)
+	}
+
+	if request.BaseRequest.IsForwarded {
+		packMsg.ContextInfo = &waE2E.ContextInfo{
+			IsForwarded:     proto.Bool(true),
+			ForwardingScore: proto.Uint32(100),
+		}
+	}
+	if request.BaseRequest.Duration != nil && *request.BaseRequest.Duration > 0 {
+		if packMsg.ContextInfo == nil {
+			packMsg.ContextInfo = &waE2E.ContextInfo{}
+		}
+		packMsg.ContextInfo.Expiration = proto.Uint32(uint32(*request.BaseRequest.Duration))
+	}
+	packMsg.ContextInfo = service.mergeReplyContext(ctx, packMsg.ContextInfo, request.ReplyMessageID, dataWaRecipient)
+
+	msg := &waE2E.Message{StickerPackMessage: packMsg}
+	content := fmt.Sprintf("🎨 Sticker Pack: %s", name)
+	ts, err := service.wrapSendMessage(ctx, client, dataWaRecipient, msg, content, whatsmeow.SendRequestExtra{MediaHandle: uploaded.Handle})
+	if err != nil {
+		return response, err
+	}
+
+	response.MessageID = ts.ID
+	response.Status = fmt.Sprintf("Sticker pack sent to %s (server timestamp: %s)", request.Phone, ts.Timestamp.String())
+	response.StickerPackID = packID
+	response.StickerCount = len(stickers)
+	return response, nil
+}
+
+// attachStickerPackThumbnail uploads the pack thumbnail through the thumbnail
+// seam when one is configured and fills the thumbnail fields. Without a seam
+// (the pinned whatsmeow limitation) or on upload failure the pack keeps
+// sending without thumbnail fields.
+func (service serviceSend) attachStickerPackThumbnail(ctx context.Context, client *whatsmeow.Client, packMsg *waE2E.StickerPackMessage, thumbnailJPEG, mediaKey []byte, recipient types.JID) {
+	if service.uploadStickerPackThumbnailFn == nil || len(mediaKey) == 0 {
+		logrus.Warn("Sticker pack thumbnail upload is not available with the pinned whatsmeow; sending pack without thumbnail")
+		return
+	}
+	uploaded, err := service.uploadStickerPackThumbnailFn(ctx, client, thumbnailJPEG, mediaKey, recipient)
+	if err != nil {
+		logrus.Warnf("Sticker pack thumbnail upload failed, sending pack without thumbnail: %v", err)
+		return
+	}
+	sum := sha256.Sum256(thumbnailJPEG)
+	packMsg.ThumbnailDirectPath = proto.String(uploaded.DirectPath)
+	packMsg.ThumbnailSHA256 = uploaded.FileSHA256
+	packMsg.ThumbnailEncSHA256 = uploaded.FileEncSHA256
+	packMsg.ThumbnailWidth = proto.Uint32(stickerPackThumbnailSize)
+	packMsg.ThumbnailHeight = proto.Uint32(stickerPackThumbnailSize)
+	packMsg.ImageDataHash = proto.String(hex.EncodeToString(sum[:]))
+}
+
+// stickerPackCoverImage decodes the pack cover still image: the explicit
+// cover source when provided, otherwise the first sticker's source.
+func stickerPackCoverImage(ctx context.Context, dir string, request domainSend.StickerPackRequest) (image.Image, error) {
+	coverURL := ""
+	if request.CoverURL != nil {
+		coverURL = *request.CoverURL
+	}
+	if request.Cover == nil && coverURL == "" {
+		return decodeStickerStillImage(ctx, filepath.Join(dir, "sticker-00"), filepath.Join(dir, "sticker-00", "input"))
+	}
+	coverDir := filepath.Join(dir, "cover")
+	if err := os.MkdirAll(coverDir, 0700); err != nil {
+		return nil, pkgError.InternalServerError(fmt.Sprintf("failed to create cover directory: %v", err))
+	}
+	coverPath := filepath.Join(coverDir, "input")
+	if err := saveStickerSource(ctx, request.Cover, coverURL, coverPath); err != nil {
+		return nil, err
+	}
+	return decodeStickerStillImage(ctx, coverDir, coverPath)
+}

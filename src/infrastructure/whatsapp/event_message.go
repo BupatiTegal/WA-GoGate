@@ -211,7 +211,7 @@ func buildEventPayload(ctx context.Context, client *whatsmeow.Client, evt *event
 func payloadHasNoRenderableContent(payload map[string]any) bool {
 	renderableKeys := []string{
 		"body",
-		"image", "audio", "video", "video_note", "document", "sticker",
+		"image", "audio", "video", "video_note", "document", "sticker", "sticker_pack",
 		"contact", "contacts_array", "list", "live_location", "location", "order",
 		"template", "buttons", "product", "selection", "interactive",
 		"album",
@@ -236,6 +236,7 @@ func hasRecognizedMessageType(msg *waE2E.Message) bool {
 		msg.GetDocumentMessage() != nil,
 		msg.GetImageMessage() != nil,
 		msg.GetStickerMessage() != nil,
+		msg.GetStickerPackMessage() != nil,
 		msg.GetVideoMessage() != nil,
 		msg.GetPtvMessage() != nil,
 		msg.GetContactMessage() != nil,
@@ -547,6 +548,28 @@ func buildMediaFields(ctx context.Context, client *whatsmeow.Client, msg *waE2E.
 				"url": stickerMedia.GetURL(),
 			}
 		}
+	}
+
+	if packMedia := msg.GetStickerPackMessage(); packMedia != nil {
+		packPayload := map[string]any{
+			"sticker_pack_id": packMedia.GetStickerPackID(),
+			"name":            packMedia.GetName(),
+			"publisher":       packMedia.GetPublisher(),
+			"description":     packMedia.GetPackDescription(),
+			"caption":         packMedia.GetCaption(),
+			"sticker_count":   len(packMedia.GetStickers()),
+		}
+		if config.WhatsappAutoDownloadMedia {
+			extracted, err := utils.ExtractMedia(ctx, client, config.PathMedia, packMedia)
+			if err != nil {
+				// Media expired/unavailable: keep the pack metadata so the
+				// message still reaches downstream consumers.
+				logrus.Errorf("Failed to download sticker pack for message %s: %v", messageID, utils.MediaErrorForLog(err))
+			} else {
+				packPayload["media_path"] = extracted.MediaPath
+			}
+		}
+		payload["sticker_pack"] = packPayload
 	}
 
 	if videoMedia := msg.GetVideoMessage(); videoMedia != nil {

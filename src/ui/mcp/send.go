@@ -30,7 +30,7 @@ func InitMcpSend(sendService domainSend.ISendUsecase, resolver deviceResolver) *
 
 func (s *SendHandler) AddSendTools(mcpServer *server.MCPServer) {
 	tool := mcpg.NewTool("whatsapp_send",
-		mcpg.WithDescription("Send a WhatsApp message. The `type` field selects what to send: text, image, video, audio, document, sticker, location, contact, poll, link, interactive (experimental native-flow buttons or image carousel, immediate only), forward an existing message, chat_presence (start/stop the typing indicator in a chat), or presence (set this account online/offline; no phone)."),
+		mcpg.WithDescription("Send a WhatsApp message. The `type` field selects what to send: text, image, video, audio, document, sticker, sticker_pack (a pack of 1-60 stickers from sticker_urls), location, contact, poll, link, interactive (experimental native-flow buttons or image carousel, immediate only), forward an existing message, chat_presence (start/stop the typing indicator in a chat), or presence (set this account online/offline; no phone)."),
 		mcpg.WithTitleAnnotation("Send WhatsApp Message"),
 		mcpg.WithReadOnlyHintAnnotation(false),
 		mcpg.WithDestructiveHintAnnotation(false),
@@ -160,6 +160,25 @@ func (s *SendHandler) handleSend(ctx context.Context, request mcpg.CallToolReque
 			StickerURL:     mediaURL,
 			Sticker:        upload,
 		})
+	case "sticker_pack":
+		var coverURL *string
+		if value := request.GetString("cover_url", ""); value != "" {
+			coverURL = &value
+		}
+		res, err = s.sendService.SendStickerPack(ctx, domainSend.StickerPackRequest{
+			BaseRequest:    base,
+			ReplyMessageID: &replyID,
+			Name:           request.GetString("pack_name", ""),
+			Publisher:      request.GetString("publisher", ""),
+			Description:    request.GetString("description", ""),
+			Caption:        request.GetString("caption", ""),
+			StickerURLs:    request.GetStringSlice("sticker_urls", nil),
+			CoverURL:       coverURL,
+			Emojis:         emojisArgument(request),
+		})
+		if err == nil && res.ScheduleID == "" {
+			return mcpg.NewToolResultText(fmt.Sprintf("sticker_pack sent successfully with ID %s (pack ID %s, %d stickers)", res.MessageID, res.StickerPackID, res.StickerCount)), nil
+		}
 	case "location":
 		res, err = s.sendService.SendLocation(ctx, domainSend.LocationRequest{
 			BaseRequest: base,
@@ -229,6 +248,32 @@ func (s *SendHandler) handleSend(ctx context.Context, request mcpg.CallToolReque
 		return mcpg.NewToolResultStructured(res, fmt.Sprintf("%s scheduled with schedule_id %s, next run %s", msgType, res.ScheduleID, res.NextRunAt)), nil
 	}
 	return mcpg.NewToolResultText(fmt.Sprintf("%s sent successfully with ID %s", msgType, res.MessageID)), nil
+}
+
+// emojisArgument reads the sticker_pack emojis argument: an array of emoji
+// arrays indexed like sticker_urls. Malformed entries are skipped; the
+// usecase validation still bounds counts and lengths.
+func emojisArgument(request mcpg.CallToolRequest) [][]string {
+	raw, ok := request.GetArguments()["emojis"].([]any)
+	if !ok {
+		return nil
+	}
+	emojis := make([][]string, 0, len(raw))
+	for _, entry := range raw {
+		list, ok := entry.([]any)
+		if !ok {
+			emojis = append(emojis, nil)
+			continue
+		}
+		stickerEmojis := make([]string, 0, len(list))
+		for _, item := range list {
+			if emoji, ok := item.(string); ok {
+				stickerEmojis = append(stickerEmojis, emoji)
+			}
+		}
+		emojis = append(emojis, stickerEmojis)
+	}
+	return emojis
 }
 
 // mediaSource prepares an upload or URL before dispatch. The caller owns the

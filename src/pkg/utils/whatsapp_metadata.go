@@ -63,6 +63,14 @@ func ExtractMediaMetadata(msg *waE2E.Message) map[string]any {
 		putNonZeroUint32(info, "width", sticker.GetWidth())
 		putNonZeroUint32(info, "height", sticker.GetHeight())
 		putTrue(info, "is_animated", sticker.GetIsAnimated())
+	case msg.GetStickerPackMessage() != nil:
+		pack := msg.GetStickerPackMessage()
+		putMediaFileFields(info, "application/zip", pack.GetFileLength(), pack.GetFileSHA256())
+		putNonEmptyString(info, "sticker_pack_id", pack.GetStickerPackID())
+		putNonEmptyString(info, "name", pack.GetName())
+		putNonEmptyString(info, "publisher", pack.GetPublisher())
+		putNonEmptyString(info, "description", pack.GetPackDescription())
+		putNonZeroUint32(info, "sticker_count", uint32(len(pack.GetStickers())))
 	default:
 		return nil
 	}

@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	domainSend "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/send"
@@ -193,32 +195,8 @@ func ValidateSendSticker(ctx context.Context, request domainSend.StickerRequest)
 
 	// Validate file type if sticker file is provided
 	if request.Sticker != nil {
-		availableMimes := map[string]bool{
-			"image/jpeg": true,
-			"image/jpg":  true,
-			"image/png":  true,
-			"image/webp": true, // Also accept WebP directly
-			"image/gif":  true, // Support GIF for animated stickers
-		}
-
-		if !availableMimes[request.Sticker.Header.Get("Content-Type")] {
-			return pkgError.ValidationError("your sticker is not allowed. please use jpg/jpeg/png/webp/gif")
-		}
-		if request.Sticker.Size > config.WhatsappSettingMaxImageSize {
-			// Inspect the signature before staging even if the upload is mislabeled.
-			file, err := request.Sticker.Open()
-			if err != nil {
-				return pkgError.InternalServerError(fmt.Sprintf("failed to open sticker upload: %v", err))
-			}
-			defer file.Close()
-			var header [6]byte
-			n, err := io.ReadFull(file, header[:])
-			if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
-				return pkgError.InternalServerError(fmt.Sprintf("failed to read sticker header: %v", err))
-			}
-			if request.Sticker.Header.Get("Content-Type") == "image/gif" || http.DetectContentType(header[:n]) == "image/gif" {
-				return pkgError.ValidationError("GIF exceeds the configured image size limit")
-			}
+		if err := validateStickerUpload(request.Sticker); err != nil {
+			return err
 		}
 	}
 
@@ -235,6 +213,178 @@ func ValidateSendSticker(ctx context.Context, request domainSend.StickerRequest)
 		return err
 	}
 
+	return nil
+}
+
+// validateStickerUpload checks one sticker image upload: an allowed image
+// MIME type, plus the configured size limit for GIF sources (the animated
+// conversion reads the whole GIF, so oversized GIFs are rejected up front
+// even when the upload is mislabeled).
+func validateStickerUpload(file *multipart.FileHeader) error {
+	availableMimes := map[string]bool{
+		"image/jpeg": true,
+		"image/jpg":  true,
+		"image/png":  true,
+		"image/webp": true, // Also accept WebP directly
+		"image/gif":  true, // Support GIF for animated stickers
+	}
+
+	if !availableMimes[file.Header.Get("Content-Type")] {
+		return pkgError.ValidationError("your sticker is not allowed. please use jpg/jpeg/png/webp/gif")
+	}
+	if file.Size > config.WhatsappSettingMaxImageSize {
+		// Inspect the signature before staging even if the upload is mislabeled.
+		opened, err := file.Open()
+		if err != nil {
+			return pkgError.InternalServerError(fmt.Sprintf("failed to open sticker upload: %v", err))
+		}
+		defer opened.Close()
+		var header [6]byte
+		n, err := io.ReadFull(opened, header[:])
+		if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+			return pkgError.InternalServerError(fmt.Sprintf("failed to read sticker header: %v", err))
+		}
+		if file.Header.Get("Content-Type") == "image/gif" || http.DetectContentType(header[:n]) == "image/gif" {
+			return pkgError.ValidationError("GIF exceeds the configured image size limit")
+		}
+	}
+	return nil
+}
+
+// Sticker pack limits enforced by the API. The sticker count cap matches the
+// StickerPackMessage packs WhatsApp clients accept in chat; the text caps are
+// API guardrails, not protocol constants.
+const (
+	maxStickerPackStickers   = 60
+	maxStickerPackNameRunes  = 128
+	maxStickerPackTextRunes  = 512
+	maxStickerPackCaptionLen = 1024
+	maxStickerPackIDRunes    = 128
+	maxStickerEmojis         = 3
+	maxStickerEmojiRunes     = 16
+	maxStickerLabelRunes     = 128
+)
+
+func ValidateSendStickerPack(ctx context.Context, request domainSend.StickerPackRequest) error {
+	err := validation.ValidateStructWithContext(ctx, &request,
+		validation.Field(&request.Phone, validation.Required),
+	)
+	if err != nil {
+		return pkgError.ValidationError(err.Error())
+	}
+
+	if err := validatePhoneNumber(request.Phone); err != nil {
+		return err
+	}
+
+	count := request.StickerCount()
+	if count == 0 {
+		return pkgError.ValidationError("sticker pack must contain at least one sticker (stickers files or sticker_urls)")
+	}
+	if count > maxStickerPackStickers {
+		return pkgError.ValidationError(fmt.Sprintf("sticker pack exceeds the maximum limit of %d stickers", maxStickerPackStickers))
+	}
+
+	if utf8.RuneCountInString(request.Name) > maxStickerPackNameRunes {
+		return pkgError.ValidationError(fmt.Sprintf("name must be at most %d characters", maxStickerPackNameRunes))
+	}
+	if utf8.RuneCountInString(request.Publisher) > maxStickerPackNameRunes {
+		return pkgError.ValidationError(fmt.Sprintf("publisher must be at most %d characters", maxStickerPackNameRunes))
+	}
+	if utf8.RuneCountInString(request.Description) > maxStickerPackTextRunes {
+		return pkgError.ValidationError(fmt.Sprintf("description must be at most %d characters", maxStickerPackTextRunes))
+	}
+	if utf8.RuneCountInString(request.Caption) > maxStickerPackCaptionLen {
+		return pkgError.ValidationError(fmt.Sprintf("caption must be at most %d characters", maxStickerPackCaptionLen))
+	}
+	if err := validateStickerPackID(request.PackID); err != nil {
+		return err
+	}
+
+	for i, sticker := range request.Stickers {
+		if sticker == nil {
+			return pkgError.ValidationError(fmt.Sprintf("sticker %d: file is missing", i+1))
+		}
+		if err := validateStickerUpload(sticker); err != nil {
+			if _, ok := err.(pkgError.ValidationError); ok {
+				return pkgError.ValidationError(fmt.Sprintf("sticker %d: %s", i+1, err.Error()))
+			}
+			return err
+		}
+	}
+	for i, stickerURL := range request.StickerURLs {
+		if strings.TrimSpace(stickerURL) == "" {
+			return pkgError.ValidationError(fmt.Sprintf("sticker_urls %d: URL cannot be empty", i+1))
+		}
+		if err := validation.Validate(stickerURL, is.URL); err != nil {
+			return pkgError.ValidationError(fmt.Sprintf("sticker_urls %d: must be a valid URL", i+1))
+		}
+	}
+
+	if request.Cover != nil && request.CoverURL != nil && *request.CoverURL != "" {
+		return pkgError.ValidationError("cannot provide both Cover file and CoverURL")
+	}
+	if request.Cover != nil {
+		if err := validateStickerUpload(request.Cover); err != nil {
+			if _, ok := err.(pkgError.ValidationError); ok {
+				return pkgError.ValidationError(fmt.Sprintf("cover: %s", err.Error()))
+			}
+			return err
+		}
+	}
+	if request.CoverURL != nil && *request.CoverURL != "" {
+		if err := validation.Validate(*request.CoverURL, is.URL); err != nil {
+			return pkgError.ValidationError("CoverURL must be a valid URL")
+		}
+	}
+
+	if len(request.Emojis) > count {
+		return pkgError.ValidationError("emojis must not have more entries than stickers")
+	}
+	for i, emojis := range request.Emojis {
+		if len(emojis) > maxStickerEmojis {
+			return pkgError.ValidationError(fmt.Sprintf("sticker %d: at most %d emojis per sticker", i+1, maxStickerEmojis))
+		}
+		for _, emoji := range emojis {
+			if strings.TrimSpace(emoji) == "" || utf8.RuneCountInString(emoji) > maxStickerEmojiRunes {
+				return pkgError.ValidationError(fmt.Sprintf("sticker %d: each emoji must be 1-%d characters", i+1, maxStickerEmojiRunes))
+			}
+		}
+	}
+	if len(request.AccessibilityLabels) > count {
+		return pkgError.ValidationError("accessibility_labels must not have more entries than stickers")
+	}
+	for i, label := range request.AccessibilityLabels {
+		if utf8.RuneCountInString(label) > maxStickerLabelRunes {
+			return pkgError.ValidationError(fmt.Sprintf("sticker %d: accessibility label must be at most %d characters", i+1, maxStickerLabelRunes))
+		}
+	}
+
+	if err := validateDuration(request.Duration); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// validateStickerPackID guards the optional caller-chosen pack ID. The ID
+// becomes part of the tray icon file name inside the pack archive, so path
+// separators and control characters are rejected.
+func validateStickerPackID(packID string) error {
+	if packID == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(packID) > maxStickerPackIDRunes {
+		return pkgError.ValidationError(fmt.Sprintf("pack_id must be at most %d characters", maxStickerPackIDRunes))
+	}
+	for _, r := range packID {
+		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return pkgError.ValidationError("pack_id must not contain path separators or control characters")
+		}
+	}
+	if strings.TrimSpace(packID) != packID || packID == "." || packID == ".." {
+		return pkgError.ValidationError("pack_id must not have leading or trailing spaces")
+	}
 	return nil
 }
 

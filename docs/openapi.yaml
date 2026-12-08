@@ -1837,6 +1837,159 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorInternalServer'
+  /send/sticker-pack:
+    post:
+      operationId: sendStickerPack
+      tags:
+        - send
+      summary: Send Sticker Pack
+      description: >-
+        Send a sticker pack the recipient can add as one pack. Provide 1-60
+        stickers as repeated `stickers` files and/or `sticker_urls`; every
+        sticker is converted to a 512×512 WebP (animated GIF/WebP stickers keep
+        their animation and must be under 500 KiB and at most 10 seconds).
+        `cover`/`cover_url` sets the pack tray icon (default: first sticker).
+        `emojis` is a JSON array of per-sticker emoji arrays (max 3 each,
+        indexed like the combined sticker list). The response carries
+        `sticker_pack_id` and `sticker_count`. JSON bodies with
+        `sticker_urls` are also accepted.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              allOf:
+                - $ref: '#/components/schemas/ScheduleOptions'
+              properties:
+                phone:
+                  type: string
+                  example: '6289685028129@s.whatsapp.net'
+                  description: Phone number with country code
+                name:
+                  type: string
+                  example: Cats
+                  description: Pack name shown to the recipient (default "Sticker Pack")
+                publisher:
+                  type: string
+                  example: Me
+                  description: Pack publisher/author
+                description:
+                  type: string
+                  example: Cat stickers
+                  description: Pack description
+                caption:
+                  type: string
+                  description: Optional caption shown with the pack message
+                pack_id:
+                  type: string
+                  example: cats-v1
+                  description: Optional caller-chosen pack ID (generated when omitted; no path separators)
+                stickers:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+                  description: Sticker image files (jpg/jpeg/png/webp/gif), repeat the field per sticker
+                sticker_urls:
+                  type: array
+                  items:
+                    type: string
+                  example: ['https://example.com/a.png']
+                  description: URLs of sticker images; repeat the field or send a JSON array
+                cover:
+                  type: string
+                  format: binary
+                  description: Pack cover/tray icon image file (jpg/jpeg/png/webp/gif)
+                cover_url:
+                  type: string
+                  example: https://example.com/cover.png
+                  description: URL of the pack cover image
+                emojis:
+                  type: string
+                  example: '[["🔥"],["😹","✨"]]'
+                  description: JSON array of per-sticker emoji arrays
+                accessibility_labels:
+                  type: array
+                  items:
+                    type: string
+                  description: Per-sticker accessibility labels, indexed like the stickers
+                duration:
+                  type: integer
+                  example: 86400
+                  description: "Disappearing message duration in seconds. Allowed values: 0 (no expiry), 86400 (24h), 604800 (7d), 7776000 (90d)."
+                reply_message_id:
+                  type: string
+                  example: 3EB089B9D6ADD58153C561
+                  description: Message ID that you want reply
+                is_forwarded:
+                  type: boolean
+                  example: false
+                  description: Whether this is a forwarded sticker pack
+          application/json:
+            schema:
+              type: object
+              allOf:
+                - $ref: '#/components/schemas/ScheduleOptions'
+              properties:
+                phone:
+                  type: string
+                  example: '6289685028129@s.whatsapp.net'
+                name:
+                  type: string
+                publisher:
+                  type: string
+                description:
+                  type: string
+                caption:
+                  type: string
+                pack_id:
+                  type: string
+                sticker_urls:
+                  type: array
+                  items:
+                    type: string
+                  minItems: 1
+                  maxItems: 60
+                cover_url:
+                  type: string
+                emojis:
+                  type: array
+                  items:
+                    type: array
+                    items:
+                      type: string
+                    maxItems: 3
+                accessibility_labels:
+                  type: array
+                  items:
+                    type: string
+                duration:
+                  type: integer
+                reply_message_id:
+                  type: string
+                is_forwarded:
+                  type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
   /send/video:
     post:
       operationId: sendVideo
@@ -2275,7 +2428,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [text, image, file, video, audio, sticker, contact, link, location, poll, forward]
+            enum: [text, image, file, video, audio, sticker, sticker_pack, contact, link, location, poll, forward]
           description: Only this kind of scheduled send
         - name: limit
           in: query
@@ -5774,6 +5927,14 @@ components:
               format: date-time
               example: '2026-10-01T02:00:00Z'
               description: Scheduled sends only. When the worker sends next.
+            sticker_pack_id:
+              type: string
+              example: 'cats-v1'
+              description: Sticker pack sends only. The pack ID carried by the message.
+            sticker_count:
+              type: integer
+              example: 12
+              description: Sticker pack sends only. How many stickers the pack contains.
     ScheduleOptions:
       type: object
       description: |
@@ -5832,7 +5993,7 @@ components:
           example: '0b5c3a8e-7f5d-4d6f-9d1e-2f8c1a7b9e10'
         message_type:
           type: string
-          enum: [text, image, file, video, audio, sticker, contact, link, location, poll, forward]
+          enum: [text, image, file, video, audio, sticker, sticker_pack, contact, link, location, poll, forward]
           example: text
         phone:
           type: string

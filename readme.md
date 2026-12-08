@@ -111,6 +111,9 @@ release notes and `GET /app/info` when using a pinned binary or container tag.
     - No more than **10 seconds** long.
     - If an animated sticker does not meet these requirements, resize it before uploading with a tool such as
       [ezgif.com](https://ezgif.com/resize).
+- **Send sticker packs** — `POST /send/sticker-pack` (or MCP `whatsapp_send` with `type: "sticker_pack"`) sends 1–60 stickers as one pack the recipient can add.
+  - Stickers come from repeated `stickers` files and/or `sticker_urls`; each is converted to a 512×512 WebP with the same rules as single stickers (animated stickers keep their animation). `cover`/`cover_url` sets the pack tray icon (default: first sticker), and `name`, `publisher`, `description`, `caption`, per-sticker `emojis`, and `pack_id` are optional.
+  - Packs can be scheduled like other sends (`scheduled_at`); the response includes `sticker_pack_id` and `sticker_count`.
 - Compress images before sending.
 - Compress videos before sending.
 - Customize the OS name shown as the linked device name in WhatsApp:

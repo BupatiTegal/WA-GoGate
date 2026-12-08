@@ -1,6 +1,9 @@
 package rest
 
 import (
+	"encoding/json"
+	"strings"
+
 	domainSend "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/send"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/whatsapp"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/utils"
@@ -19,6 +22,7 @@ func InitRestSend(app fiber.Router, service domainSend.ISendUsecase) Send {
 	app.Post("/send/file", rest.SendFile)
 	app.Post("/send/video", rest.SendVideo)
 	app.Post("/send/sticker", rest.SendSticker)
+	app.Post("/send/sticker-pack", rest.SendStickerPack)
 	app.Post("/send/contact", rest.SendContact)
 	app.Post("/send/link", rest.SendLink)
 	app.Post("/send/location", rest.SendLocation)
@@ -150,6 +154,73 @@ func (controller *Send) SendSticker(c fiber.Ctx) error {
 		Message: response.Status,
 		Results: response,
 	})
+}
+
+// SendStickerPack binds a sticker pack request: sticker files under the
+// repeated "stickers" form field, an optional "cover" file, and the pack
+// metadata fields. sticker_urls accepts a JSON array or repeated form
+// values; emojis accepts a JSON array of emoji arrays.
+func (controller *Send) SendStickerPack(c fiber.Ctx) error {
+	var request domainSend.StickerPackRequest
+	err := c.Bind().Body(&request)
+	utils.PanicIfNeeded(err)
+
+	if form, errForm := c.MultipartForm(); errForm == nil && form != nil {
+		if files := form.File["stickers"]; len(files) > 0 {
+			request.Stickers = files
+		}
+		if files := form.File["cover"]; len(files) > 0 {
+			request.Cover = files[0]
+		}
+		if len(request.StickerURLs) == 0 {
+			request.StickerURLs = formStringList(form.Value["sticker_urls"])
+		}
+		if len(request.Emojis) == 0 {
+			if raw := firstFormValue(form.Value["emojis"]); raw != "" {
+				var emojis [][]string
+				if err := json.Unmarshal([]byte(raw), &emojis); err == nil {
+					request.Emojis = emojis
+				}
+			}
+		}
+		if len(request.AccessibilityLabels) == 0 {
+			request.AccessibilityLabels = formStringList(form.Value["accessibility_labels"])
+		}
+	}
+
+	utils.SanitizePhone(&request.Phone)
+
+	response, err := controller.Service.SendStickerPack(whatsapp.ContextWithDevice(c.Context(), getDeviceFromCtx(c)), request)
+	utils.PanicIfNeeded(err)
+
+	return c.JSON(utils.ResponseData{
+		Status:  200,
+		Code:    "SUCCESS",
+		Message: response.Status,
+		Results: response,
+	})
+}
+
+// formStringList reads a repeated form field, also accepting a single JSON
+// array value.
+func formStringList(values []string) []string {
+	if len(values) == 1 {
+		trimmed := strings.TrimSpace(values[0])
+		if strings.HasPrefix(trimmed, "[") {
+			var list []string
+			if err := json.Unmarshal([]byte(trimmed), &list); err == nil {
+				return list
+			}
+		}
+	}
+	return values
+}
+
+func firstFormValue(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(values[0])
 }
 
 func (controller *Send) SendContact(c fiber.Ctx) error {

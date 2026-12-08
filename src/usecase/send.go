@@ -135,13 +135,17 @@ func buildHDVideoFFmpegArgs(inputPath, outputPath string) []string {
 // It must not pass -vsync: ffmpeg deprecated it in 5.1 and removed it in 9.0, and
 // frame-rate sync does nothing for a one-frame input anyway.
 func buildStickerWebPFFmpegArgs(inputPath, outputPath string) []string {
+	return buildStickerWebPFFmpegArgsQuality(inputPath, outputPath, 60)
+}
+
+func buildStickerWebPFFmpegArgsQuality(inputPath, outputPath string, quality int) []string {
 	return []string{
 		"-y",
 		"-i", inputPath,
 		"-vcodec", "libwebp",
 		"-lossless", "0",
 		"-compression_level", "6",
-		"-q:v", "60",
+		"-q:v", strconv.Itoa(quality),
 		"-preset", "default",
 		"-loop", "0",
 		"-an",
@@ -234,6 +238,11 @@ type serviceSend struct {
 	requestMediaReuploadFn requestMediaReuploadFunc
 	fetchReuploadedMediaFn fetchReuploadedMediaFunc
 	uploadMediaFn          func(ctx context.Context, client *whatsmeow.Client, mediaType whatsmeow.MediaType, media []byte, recipient types.JID) (whatsmeow.UploadResponse, error)
+
+	// Sticker pack thumbnail seam; nil sends packs without a thumbnail. See
+	// stickerPackThumbnailUpload in sticker_pack.go for why the pinned
+	// whatsmeow cannot perform this upload through its public API yet.
+	uploadStickerPackThumbnailFn stickerPackThumbnailUpload
 }
 
 func NewSendService(appService app.IAppUsecase, chatStorageRepo domainChatStorage.IChatStorageRepository) domainSend.ISendUsecase {
@@ -243,6 +252,15 @@ func NewSendService(appService app.IAppUsecase, chatStorageRepo domainChatStorag
 		sendMessage:       (*whatsmeow.Client).SendMessage,
 		chatStorageRepo:   chatStorageRepo,
 	}
+}
+
+// recipientJID resolves a send recipient through the validateRecipient seam,
+// falling back to the direct login check for services built without it.
+func (service serviceSend) recipientJID(client *whatsmeow.Client, phone string) (types.JID, error) {
+	if service.validateRecipient != nil {
+		return service.validateRecipient(client, phone)
+	}
+	return utils.ValidateJidWithLogin(client, phone)
 }
 
 // sendRequestExtras returns the options a send carries in its context, merged
@@ -1884,166 +1902,9 @@ func (service serviceSend) SendSticker(ctx context.Context, request domainSend.S
 		return response, err
 	}
 
-	stickerBytes, err := animatedStickerBytes(ctx, stickerPath)
+	stickerBytes, animated, stickerWidth, stickerHeight, err := convertStickerInput(ctx, dir, stickerPath, false)
 	if err != nil {
 		return response, err
-	}
-	if stickerBytes != nil {
-		// Upload sticker to WhatsApp servers
-		stickerUploaded, err := service.uploadMedia(ctx, client, whatsmeow.MediaImage, stickerBytes, dataWaRecipient)
-		if err != nil {
-			return response, pkgError.WaUploadMediaError(fmt.Sprintf("failed to upload sticker: %v", err))
-		}
-
-		// Create animated sticker message
-		msg := &waE2E.Message{
-			StickerMessage: &waE2E.StickerMessage{
-				URL:           proto.String(stickerUploaded.URL),
-				DirectPath:    proto.String(stickerUploaded.DirectPath),
-				Mimetype:      proto.String("image/webp"),
-				FileLength:    proto.Uint64(stickerUploaded.FileLength),
-				FileSHA256:    stickerUploaded.FileSHA256,
-				FileEncSHA256: stickerUploaded.FileEncSHA256,
-				MediaKey:      stickerUploaded.MediaKey,
-				Width:         proto.Uint32(stickerMaxEdge),
-				Height:        proto.Uint32(stickerMaxEdge),
-				IsAnimated:    proto.Bool(true),
-			},
-		}
-
-		if request.BaseRequest.IsForwarded {
-			msg.StickerMessage.ContextInfo = &waE2E.ContextInfo{
-				IsForwarded:     proto.Bool(true),
-				ForwardingScore: proto.Uint32(100),
-			}
-		}
-
-		if request.BaseRequest.Duration != nil && *request.BaseRequest.Duration > 0 {
-			if msg.StickerMessage.ContextInfo == nil {
-				msg.StickerMessage.ContextInfo = &waE2E.ContextInfo{}
-			}
-			msg.StickerMessage.ContextInfo.Expiration = proto.Uint32(uint32(*request.BaseRequest.Duration))
-		}
-
-		msg.StickerMessage.ContextInfo = service.mergeReplyContext(ctx, msg.StickerMessage.ContextInfo, request.ReplyMessageID, dataWaRecipient)
-
-		content := "🎨 Animated Sticker"
-
-		// Send the animated sticker message
-		ts, err := service.wrapSendMessage(ctx, client, dataWaRecipient, msg, content, whatsmeow.SendRequestExtra{MediaHandle: stickerUploaded.Handle})
-		if err != nil {
-			return response, err
-		}
-
-		response.MessageID = ts.ID
-		response.Status = fmt.Sprintf("Animated sticker sent to %s (server timestamp: %s)", request.Phone, ts.Timestamp.String())
-		return response, nil
-	}
-
-	// Convert image to WebP format for sticker (512x512 max size).
-	// Header dimensions are checked before the raster is allocated.
-	srcImage, err := openStickerImage(stickerPath)
-	if err != nil {
-		if errors.Is(err, utils.ErrImageTooLarge) {
-			return response, pkgError.InternalServerError(fmt.Sprintf("sticker image exceeds pixel budget: %v", err))
-		}
-		// Fallback for animated WebP (the still decoder does not support it).
-		logrus.Warnf("sticker decode failed for %s: %v. Trying animated WebP fallback...", stickerPath, err)
-
-		fallbackPngPath := filepath.Join(dir, "fallback.png")
-
-		convertCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-
-		// Check if context was already cancelled before starting conversion
-		if convertCtx.Err() != nil {
-			return response, pkgError.InternalServerError("request cancelled during sticker processing")
-		}
-
-		conversionSuccess := false
-
-		// Try webpmux + dwebp for animated WebP (extract first frame)
-		if _, lookErr := exec.LookPath("webpmux"); lookErr == nil {
-			if _, lookErr := exec.LookPath("dwebp"); lookErr == nil {
-				logrus.Info("Trying webpmux to extract first frame from animated WebP...")
-				extractedFramePath := filepath.Join(dir, "frame.webp")
-
-				cmdWebpmux := exec.CommandContext(convertCtx, "webpmux", "-get", "frame", "1", stickerPath, "-o", extractedFramePath)
-				var stderrWebpmux bytes.Buffer
-				cmdWebpmux.Stderr = &stderrWebpmux
-				if errWebpmux := cmdWebpmux.Run(); errWebpmux == nil {
-					// Now decode the extracted frame with dwebp
-					cmdDwebp := exec.CommandContext(convertCtx, "dwebp", extractedFramePath, "-o", fallbackPngPath)
-					var stderrDwebp bytes.Buffer
-					cmdDwebp.Stderr = &stderrDwebp
-					if errDwebp := cmdDwebp.Run(); errDwebp == nil {
-						conversionSuccess = true
-						logrus.Info("webpmux + dwebp conversion successful for animated WebP")
-					} else {
-						logrus.Errorf("dwebp failed on extracted frame: %v, stderr: %s", errDwebp, stderrDwebp.String())
-					}
-				} else {
-					logrus.Errorf("webpmux frame extraction failed: %v, stderr: %s", errWebpmux, stderrWebpmux.String())
-				}
-			}
-		}
-
-		if !conversionSuccess {
-			return response, pkgError.InternalServerError(fmt.Sprintf("failed to open image for sticker conversion: %v (animated WebP requires webpmux and dwebp tools)", err))
-		}
-
-		srcImage, err = openStickerImage(fallbackPngPath)
-		if err != nil {
-			return response, pkgError.InternalServerError(fmt.Sprintf("failed to open fallback PNG image: %v", err))
-		}
-		logrus.Info("Fallback conversion successful")
-	}
-
-	// Fit inside 512x512. Both edges are capped; a narrow source is not
-	// stretched by deriving an unbounded height from a fixed width.
-	srcImage = utils.FitBox(srcImage, stickerMaxEdge, stickerMaxEdge)
-
-	// Convert to WebP using external command (ffmpeg or cwebp)
-	webpPath := filepath.Join(dir, "sticker.webp")
-
-	// First save as PNG temporarily
-	pngPath := filepath.Join(dir, "temp.png")
-
-	err = imaging.Save(srcImage, pngPath)
-	if err != nil {
-		return response, pkgError.InternalServerError(fmt.Sprintf("failed to save temporary PNG: %v", err))
-	}
-
-	// Try to use ffmpeg first (most common), then cwebp
-	var convertCmd *exec.Cmd
-
-	// Add execution timeout for conversion
-	convCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-
-	// Check if ffmpeg is available
-	if _, err := exec.LookPath("ffmpeg"); err == nil {
-		// Use ffmpeg to convert to WebP with transparency support, overwrite if exists
-		convertCmd = exec.CommandContext(convCtx, "ffmpeg", buildStickerWebPFFmpegArgs(pngPath, webpPath)...)
-	} else if _, err := exec.LookPath("cwebp"); err == nil {
-		// Use cwebp as fallback
-		convertCmd = exec.CommandContext(convCtx, "cwebp", "-q", "60", "-o", webpPath, pngPath)
-	} else {
-		// If neither tool is available, return error
-		return response, pkgError.InternalServerError("neither ffmpeg nor cwebp is installed for WebP conversion")
-	}
-
-	var stderr bytes.Buffer
-	convertCmd.Stderr = &stderr
-
-	if err := convertCmd.Run(); err != nil {
-		return response, pkgError.InternalServerError(fmt.Sprintf("failed to convert sticker to WebP: %v, stderr: %s", err, stderr.String()))
-	}
-
-	// Read the WebP file
-	stickerBytes, err = os.ReadFile(webpPath)
-	if err != nil {
-		return response, pkgError.InternalServerError(fmt.Sprintf("failed to read WebP sticker: %v", err))
 	}
 
 	// Upload sticker to WhatsApp servers
@@ -2062,9 +1923,9 @@ func (service serviceSend) SendSticker(ctx context.Context, request domainSend.S
 			FileSHA256:    stickerUploaded.FileSHA256,
 			FileEncSHA256: stickerUploaded.FileEncSHA256,
 			MediaKey:      stickerUploaded.MediaKey,
-			Width:         proto.Uint32(uint32(srcImage.Bounds().Dx())),
-			Height:        proto.Uint32(uint32(srcImage.Bounds().Dy())),
-			IsAnimated:    proto.Bool(false),
+			Width:         proto.Uint32(uint32(stickerWidth)),
+			Height:        proto.Uint32(uint32(stickerHeight)),
+			IsAnimated:    proto.Bool(animated),
 		},
 	}
 
@@ -2085,6 +1946,11 @@ func (service serviceSend) SendSticker(ctx context.Context, request domainSend.S
 	msg.StickerMessage.ContextInfo = service.mergeReplyContext(ctx, msg.StickerMessage.ContextInfo, request.ReplyMessageID, dataWaRecipient)
 
 	content := "🎨 Sticker"
+	statusLabel := "Sticker"
+	if animated {
+		content = "🎨 Animated Sticker"
+		statusLabel = "Animated sticker"
+	}
 
 	// Send the sticker message
 	ts, err := service.wrapSendMessage(ctx, client, dataWaRecipient, msg, content, whatsmeow.SendRequestExtra{MediaHandle: stickerUploaded.Handle})
@@ -2093,23 +1959,16 @@ func (service serviceSend) SendSticker(ctx context.Context, request domainSend.S
 	}
 
 	response.MessageID = ts.ID
-	response.Status = fmt.Sprintf("Sticker sent to %s (server timestamp: %s)", request.Phone, ts.Timestamp.String())
+	response.Status = fmt.Sprintf("%s sent to %s (server timestamp: %s)", statusLabel, request.Phone, ts.Timestamp.String())
 	return response, nil
 }
 
 func saveStickerInput(ctx context.Context, request domainSend.StickerRequest, path string) error {
-	if request.StickerURL != nil && *request.StickerURL != "" {
-		data, _, err := utils.DownloadStickerFromURL(ctx, *request.StickerURL)
-		if err != nil {
-			return pkgError.InternalServerError(fmt.Sprintf("failed to download sticker from URL: %v", err))
-		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			return pkgError.InternalServerError(fmt.Sprintf("failed to write downloaded sticker: %v", err))
-		}
-	} else if err := fasthttp.SaveMultipartFile(request.Sticker, path); err != nil {
-		return pkgError.InternalServerError(fmt.Sprintf("failed to save sticker upload: %v", err))
+	stickerURL := ""
+	if request.StickerURL != nil {
+		stickerURL = *request.StickerURL
 	}
-	return nil
+	return saveStickerSource(ctx, request.Sticker, stickerURL, path)
 }
 
 // uploadMedia uploads media for a send to recipient, using the newsletter
