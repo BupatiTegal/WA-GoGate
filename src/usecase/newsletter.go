@@ -354,6 +354,8 @@ func newsletterDownloadableMedia(message *waE2E.Message) (whatsmeow.Downloadable
 			return message.GetDocumentMessage(), "document", nil
 		case message.GetStickerMessage() != nil:
 			return message.GetStickerMessage(), "sticker", nil
+		case message.GetStickerPackMessage() != nil:
+			return message.GetStickerPackMessage(), "sticker_pack", nil
 		}
 	}
 

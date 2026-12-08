@@ -50,16 +50,26 @@ const (
 	defaultStickerEmoji    = "✨"
 )
 
-// stickerPackThumbnailUpload uploads the pack thumbnail encrypted with the
-// pack media key under the "WhatsApp Sticker Pack Thumbnail Keys" HKDF info
-// (MMS type "thumbnail-sticker-pack"), which is how WhatsApp clients derive
-// the thumbnail keys from StickerPackMessage.MediaKey. The pinned whatsmeow
-// cannot do this through its public API: Upload (upload.go) always generates
-// a fresh media key, and the media-connection query behind rawUpload is
-// private (mediaconn.go). Until whatsmeow exposes a key-reusing upload, the
-// seam stays nil and packs send without a thumbnail; clients then render the
-// pack preview from the archive's tray icon after download.
+// stickerPackThumbnailUpload uploads the pack thumbnail under the
+// "WhatsApp Sticker Pack Thumbnail Keys" HKDF info (MMS type
+// "thumbnail-sticker-pack"). Chat packs encrypt the thumbnail with the pack
+// media key, which is how WhatsApp clients derive the thumbnail keys from
+// StickerPackMessage.MediaKey; newsletter packs upload it unencrypted like
+// other newsletter media. The default implementation uses the patched
+// whatsmeow UploadWithMediaKey / UploadNewsletter; the field stays a seam so
+// tests can stub the upload.
 type stickerPackThumbnailUpload func(ctx context.Context, client *whatsmeow.Client, thumbnail []byte, mediaKey []byte, recipient types.JID) (whatsmeow.UploadResponse, error)
+
+func uploadStickerPackThumbnailDefault(ctx context.Context, client *whatsmeow.Client, thumbnail []byte, mediaKey []byte, recipient types.JID) (whatsmeow.UploadResponse, error) {
+	if recipient.Server == types.NewsletterServer {
+		// WhatsApp's media servers reject the "newsletter-thumbnail-sticker-pack"
+		// MMS type (HTTP 500); newsletter thumbnails upload as plain newsletter
+		// image media, and clients fetch them by direct path like other
+		// newsletter media.
+		return client.UploadNewsletter(ctx, thumbnail, whatsmeow.MediaImage)
+	}
+	return client.UploadWithMediaKey(ctx, thumbnail, whatsmeow.MediaStickerPackThumbnail, mediaKey)
+}
 
 // packSticker is one converted sticker ready for the pack archive.
 type packSticker struct {
@@ -265,7 +275,7 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 		MediaKeyTimestamp: proto.Int64(time.Now().Unix()),
 		TrayIconFileName:  proto.String(built.trayIconFileName),
 		StickerPackSize:   proto.Uint64(built.packSize),
-		StickerPackOrigin: waE2E.StickerPackMessage_USER_CREATED.Enum(),
+		StickerPackOrigin: waE2E.StickerPackMessage_THIRD_PARTY.Enum(),
 	}
 	if request.Caption != "" {
 		packMsg.Caption = proto.String(request.Caption)
@@ -313,16 +323,24 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 	return response, nil
 }
 
-// attachStickerPackThumbnail uploads the pack thumbnail through the thumbnail
-// seam when one is configured and fills the thumbnail fields. Without a seam
-// (the pinned whatsmeow limitation) or on upload failure the pack keeps
-// sending without thumbnail fields.
+// attachStickerPackThumbnail uploads the pack thumbnail and fills the
+// thumbnail fields. Real client packs always carry a thumbnail; without one
+// WhatsApp clients show blank sticker tiles and refuse to add the pack. On
+// upload failure the pack keeps sending without thumbnail fields.
 func (service serviceSend) attachStickerPackThumbnail(ctx context.Context, client *whatsmeow.Client, packMsg *waE2E.StickerPackMessage, thumbnailJPEG, mediaKey []byte, recipient types.JID) {
-	if service.uploadStickerPackThumbnailFn == nil || len(mediaKey) == 0 {
-		logrus.Warn("Sticker pack thumbnail upload is not available with the pinned whatsmeow; sending pack without thumbnail")
+	if len(mediaKey) == 0 && recipient.Server != types.NewsletterServer {
+		logrus.Warn("Sticker pack thumbnail needs the pack media key; sending pack without thumbnail")
 		return
 	}
-	uploaded, err := service.uploadStickerPackThumbnailFn(ctx, client, thumbnailJPEG, mediaKey, recipient)
+	upload := service.uploadStickerPackThumbnailFn
+	if upload == nil {
+		if client == nil {
+			logrus.Warn("Sticker pack thumbnail upload needs a WhatsApp client; sending pack without thumbnail")
+			return
+		}
+		upload = uploadStickerPackThumbnailDefault
+	}
+	uploaded, err := upload(ctx, client, thumbnailJPEG, mediaKey, recipient)
 	if err != nil {
 		logrus.Warnf("Sticker pack thumbnail upload failed, sending pack without thumbnail: %v", err)
 		return
@@ -330,7 +348,9 @@ func (service serviceSend) attachStickerPackThumbnail(ctx context.Context, clien
 	sum := sha256.Sum256(thumbnailJPEG)
 	packMsg.ThumbnailDirectPath = proto.String(uploaded.DirectPath)
 	packMsg.ThumbnailSHA256 = uploaded.FileSHA256
-	packMsg.ThumbnailEncSHA256 = uploaded.FileEncSHA256
+	if len(uploaded.FileEncSHA256) > 0 {
+		packMsg.ThumbnailEncSHA256 = uploaded.FileEncSHA256
+	}
 	packMsg.ThumbnailWidth = proto.Uint32(stickerPackThumbnailSize)
 	packMsg.ThumbnailHeight = proto.Uint32(stickerPackThumbnailSize)
 	packMsg.ImageDataHash = proto.String(hex.EncodeToString(sum[:]))

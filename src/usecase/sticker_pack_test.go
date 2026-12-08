@@ -149,6 +149,13 @@ func newStickerPackService(t *testing.T, capture *stickerPackCapture) serviceSen
 				FileEncSHA256: bytes.Repeat([]byte{9}, 32), FileLength: uint64(len(data)),
 			}, nil
 		},
+		uploadStickerPackThumbnailFn: func(_ context.Context, _ *whatsmeow.Client, thumbnail, _ []byte, _ types.JID) (whatsmeow.UploadResponse, error) {
+			sum := sha256.Sum256(thumbnail)
+			return whatsmeow.UploadResponse{
+				DirectPath: "/v/thumb.enc", FileSHA256: sum[:],
+				FileEncSHA256: bytes.Repeat([]byte{3}, 32), FileLength: uint64(len(thumbnail)),
+			}, nil
+		},
 		sendMessage: func(_ *whatsmeow.Client, _ context.Context, to types.JID, msg *waE2E.Message, _ ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 			capture.msg = msg
 			return whatsmeow.SendResponse{ID: "pack-msg-1", Chat: to, Timestamp: time.Now()}, nil
@@ -195,7 +202,7 @@ func TestSendStickerPack(t *testing.T) {
 	require.Equal(t, "Me", pack.GetPublisher())
 	require.Equal(t, "Cat stickers", pack.GetPackDescription())
 	require.Equal(t, "new pack", pack.GetCaption())
-	require.Equal(t, waE2E.StickerPackMessage_USER_CREATED, pack.GetStickerPackOrigin())
+	require.Equal(t, waE2E.StickerPackMessage_THIRD_PARTY, pack.GetStickerPackOrigin())
 	require.Equal(t, "test-pack.png", pack.GetTrayIconFileName())
 	require.Equal(t, uint64(len(capture.zipBytes)), pack.GetFileLength())
 	require.Len(t, pack.GetStickers(), 3)
