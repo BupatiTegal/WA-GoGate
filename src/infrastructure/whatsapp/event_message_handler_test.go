@@ -527,3 +527,42 @@ func TestShouldIgnoreImageDownload(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusAutoAction(t *testing.T) {
+	originalView := config.WhatsappAutoViewStatus
+	originalLove := config.WhatsappAutoLoveStatus
+	defer func() {
+		config.WhatsappAutoViewStatus = originalView
+		config.WhatsappAutoLoveStatus = originalLove
+	}()
+
+	cases := []struct {
+		name         string
+		viewCfg      bool
+		loveCfg      bool
+		isStatusChat bool
+		isFromMe     bool
+		isProtocol   bool
+		wantView     bool
+		wantLove     bool
+	}{
+		{"both off", false, false, true, false, false, false, false},
+		{"view only", true, false, true, false, false, true, false},
+		{"love implies view", false, true, true, false, false, true, true},
+		{"both on", true, true, true, false, false, true, true},
+		{"not a status chat", true, true, false, false, false, false, false},
+		{"own status", true, true, true, true, false, false, false},
+		{"protocol message", true, true, true, false, true, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			config.WhatsappAutoViewStatus = tc.viewCfg
+			config.WhatsappAutoLoveStatus = tc.loveCfg
+			view, love := statusAutoAction(tc.isStatusChat, tc.isFromMe, tc.isProtocol)
+			if view != tc.wantView || love != tc.wantLove {
+				t.Fatalf("statusAutoAction(%v, %v, %v) = (%v, %v), want (%v, %v)",
+					tc.isStatusChat, tc.isFromMe, tc.isProtocol, view, love, tc.wantView, tc.wantLove)
+			}
+		})
+	}
+}

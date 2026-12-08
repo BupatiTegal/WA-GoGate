@@ -57,6 +57,9 @@ func handleMessage(ctx context.Context, evt *events.Message, chatStorageRepo dom
 	// Auto-mark message as read if configured
 	handleAutoMarkRead(ctx, evt, client)
 
+	// Auto-view / auto-love incoming contact statuses if configured
+	handleAutoStatusViewLove(ctx, evt, client)
+
 	// Handle auto-reply if configured
 	handleAutoReply(ctx, evt, chatStorageRepo, client)
 
@@ -175,6 +178,53 @@ func handleAutoMarkRead(ctx context.Context, evt *events.Message, client *whatsm
 		log.Warnf("Failed to mark message %s as read: %v", sanitizeLogText(evt.Info.ID), err)
 	} else {
 		log.Debugf("Marked message %s as read", sanitizeLogText(evt.Info.ID))
+	}
+}
+
+// statusAutoAction decides whether an incoming status message should be
+// marked viewed and/or loved under the current settings. Love implies view:
+// WhatsApp clients always view a status before reacting to it.
+func statusAutoAction(isStatusChat, isFromMe, isProtocol bool) (view, love bool) {
+	if !isStatusChat || isFromMe || isProtocol {
+		return false, false
+	}
+	love = config.WhatsappAutoLoveStatus
+	view = config.WhatsappAutoViewStatus || love
+	return view, love
+}
+
+// handleAutoStatusViewLove marks an incoming contact status as viewed
+// (WHATSAPP_AUTO_VIEW_STATUS) and/or reacts ❤️ to it
+// (WHATSAPP_AUTO_LOVE_STATUS). Reaction messages never reach this handler:
+// the caller returns early for them, so a reaction to a status is never
+// itself reacted to. Protocol messages (revokes, edits) are skipped.
+func handleAutoStatusViewLove(ctx context.Context, evt *events.Message, client *whatsmeow.Client) {
+	if client == nil || evt == nil || evt.Message == nil {
+		return
+	}
+
+	msg := utils.UnwrapMessage(evt.Message)
+	isProtocol := msg.GetProtocolMessage() != nil || msg.GetSenderKeyDistributionMessage() != nil
+	view, love := statusAutoAction(evt.Info.Chat == types.StatusBroadcastJID, evt.Info.IsFromMe, isProtocol)
+	if !view && !love {
+		return
+	}
+
+	sender := evt.Info.Sender
+	if view {
+		if err := client.MarkRead(ctx, []types.MessageID{evt.Info.ID}, time.Now(), types.StatusBroadcastJID, sender); err != nil {
+			log.Warnf("Failed to auto-view status %s: %v", sanitizeLogText(evt.Info.ID), err)
+		} else {
+			log.Infof("Auto-viewed status %s from %s", sanitizeLogText(evt.Info.ID), sanitizeLogText(sender.String()))
+		}
+	}
+	if love {
+		reaction := client.BuildReaction(types.StatusBroadcastJID, sender, evt.Info.ID, "❤️")
+		if _, err := client.SendMessage(ctx, types.StatusBroadcastJID, reaction); err != nil {
+			log.Warnf("Failed to auto-love status %s: %v", sanitizeLogText(evt.Info.ID), err)
+		} else {
+			log.Infof("Auto-loved status %s from %s", sanitizeLogText(evt.Info.ID), sanitizeLogText(sender.String()))
+		}
 	}
 }
 

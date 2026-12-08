@@ -59,6 +59,8 @@ var (
 
 	WhatsappAutoReplyMessage  string
 	WhatsappAutoMarkRead      = false // Auto-mark incoming messages as read
+	WhatsappAutoViewStatus    = false // Auto-mark incoming contact statuses as viewed
+	WhatsappAutoLoveStatus    = false // Auto-react ❤️ to incoming contact statuses (implies view)
 	WhatsappAutoDownloadMedia = true  // Auto-download media from incoming messages
 	WhatsappIgnoreStatusMedia = false // Ignore downloading status media
 	WhatsappWebhook           []string

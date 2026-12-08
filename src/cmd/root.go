@@ -239,6 +239,12 @@ func initEnvConfig() {
 	if viper.IsSet("whatsapp_auto_mark_read") {
 		config.WhatsappAutoMarkRead = viper.GetBool("whatsapp_auto_mark_read")
 	}
+	if viper.IsSet("whatsapp_auto_view_status") {
+		config.WhatsappAutoViewStatus = viper.GetBool("whatsapp_auto_view_status")
+	}
+	if viper.IsSet("whatsapp_auto_love_status") {
+		config.WhatsappAutoLoveStatus = viper.GetBool("whatsapp_auto_love_status")
+	}
 	if viper.IsSet("whatsapp_auto_download_media") {
 		config.WhatsappAutoDownloadMedia = viper.GetBool("whatsapp_auto_download_media")
 	}
@@ -540,6 +546,18 @@ func initFlags() {
 		"auto-mark-read", "",
 		config.WhatsappAutoMarkRead,
 		`auto mark incoming messages as read --auto-mark-read <true/false> | example: --auto-mark-read=true`,
+	)
+	rootCmd.PersistentFlags().BoolVarP(
+		&config.WhatsappAutoViewStatus,
+		"auto-view-status", "",
+		config.WhatsappAutoViewStatus,
+		`auto mark incoming contact statuses as viewed --auto-view-status <true/false> | example: --auto-view-status=true`,
+	)
+	rootCmd.PersistentFlags().BoolVarP(
+		&config.WhatsappAutoLoveStatus,
+		"auto-love-status", "",
+		config.WhatsappAutoLoveStatus,
+		`auto react ❤️ to incoming contact statuses (implies view) --auto-love-status <true/false> | example: --auto-love-status=true`,
 	)
 	rootCmd.PersistentFlags().BoolVarP(
 		&config.WhatsappAutoDownloadMedia,
