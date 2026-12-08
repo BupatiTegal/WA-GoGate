@@ -75,4 +75,4 @@ require (
 	modernc.org/memory v1.13.1 // indirect
 )
 
-replace go.mau.fi/whatsmeow => /home/hatch/workspace/projects/whatsmeow-patched
+replace go.mau.fi/whatsmeow => ../third_party/whatsmeow

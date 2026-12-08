@@ -12,6 +12,11 @@ automatic status view/love settings (`WHATSAPP_AUTO_VIEW_STATUS`,
 `WHATSAPP_AUTO_LOVE_STATUS`). Upstream documentation, releases, and
 sponsorship links below refer to the original GOWA project.
 
+The whatsmeow library is vendored under `third_party/whatsmeow` with a
+small patch that sticker-pack channel sends require (sticker-pack media
+type, pack thumbnails, and media-key uploads); `src/go.mod` replaces
+`go.mau.fi/whatsmeow` with that copy so the repository builds as cloned.
+
 </div>
 
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-on%20GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/aldinokemal)
