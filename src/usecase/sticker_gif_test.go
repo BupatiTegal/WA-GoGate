@@ -262,3 +262,18 @@ func TestStickerToolPathRejectsWritableInstall(t *testing.T) {
 	_, err = animatedStickerBytes(t.Context(), input)
 	require.ErrorContains(t, err, "writable")
 }
+
+func TestStickerToolLegacyEnvFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file modes")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "upload")
+	require.NoError(t, os.WriteFile(input, stickerGIF(t, 2, 10, 20), 0600))
+	tool := filepath.Join(dir, "ffmpeg")
+	require.NoError(t, os.WriteFile(tool, []byte("fixture"), 0720))
+	// Only the legacy GOWA_* name is set; it must still be honored.
+	t.Setenv("GOWA_STICKER_FFMPEG_PATH", tool)
+	_, err := animatedStickerBytes(t.Context(), input)
+	require.ErrorContains(t, err, "writable")
+}

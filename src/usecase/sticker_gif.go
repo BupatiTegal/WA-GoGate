@@ -28,8 +28,8 @@ const (
 
 	stickerFFmpeg  = "/usr/bin/ffmpeg"
 	stickerWebPMux = "/usr/bin/webpmux"
-	ffmpegPathEnv  = "GOWA_STICKER_FFMPEG_PATH"
-	webpmuxPathEnv = "GOWA_STICKER_WEBPMUX_PATH"
+	ffmpegPathEnv  = "WAGOGATE_STICKER_FFMPEG_PATH"
+	webpmuxPathEnv = "WAGOGATE_STICKER_WEBPMUX_PATH"
 )
 
 // animatedStickerBytes returns nil when the regular still-image path should run.
@@ -234,8 +234,12 @@ func readGIFFrameDelays(ctx context.Context, r *bufio.Reader) ([]int, error) {
 
 // Use the packaged binary by default, or an absolute path set by the operator.
 // Neither request data nor the process search path selects a GIF converter.
+// The legacy GOWA_* names are still honored when the WAGOGATE_* name is unset.
 func stickerToolOutput(cmd *exec.Cmd, overrideEnv string) ([]byte, error) {
 	path := os.Getenv(overrideEnv)
+	if path == "" {
+		path = os.Getenv(strings.Replace(overrideEnv, "WAGOGATE_", "GOWA_", 1))
+	}
 	if path == "" {
 		path = cmd.Path
 		switch runtime.GOOS {

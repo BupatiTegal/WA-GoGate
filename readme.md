@@ -2,91 +2,144 @@
 <!-- markdownlint-disable-next-line MD033 -->
 <div align="center">
   <!-- markdownlint-disable-next-line MD033 -->
-  <img src="gallery/wagagate.svg" alt="WA GoGate Logo" width="200" height="200">
+  <img src="gallery/wagagate.png" alt="WA GoGate Logo" width="220" height="220">
 
-## WA GoGate — WhatsApp API Gateway, Built for Efficient Memory Use
+## WA GoGate — Your WhatsApp, Through One Gate
 
-WA GoGate is a fork of [GOWA](https://github.com/aldinokemal/go-whatsapp-web-multidevice)
-by aldinokemal, extended with sticker-pack sending, channel posting, and
-automatic status view/love settings (`WHATSAPP_AUTO_VIEW_STATUS`,
-`WHATSAPP_AUTO_LOVE_STATUS`). Upstream documentation, releases, and
-sponsorship links below refer to the original GOWA project.
+**WA GoGate** is a fast, lightweight WhatsApp API gateway written in Go. Pair one or many
+WhatsApp accounts, then send messages, media, stickers and sticker packs, post to channels,
+and automate the busywork — all through a clean REST API or an MCP server your AI agents can
+drive directly. One small binary, modest memory use, no browser automation, no phone tethered
+to your server.
 
-The whatsmeow library is vendored under `third_party/whatsmeow` with a
-small patch that sticker-pack channel sends require (sticker-pack media
-type, pack thumbnails, and media-key uploads); `src/go.mod` replaces
-`go.mau.fi/whatsmeow` with that copy so the repository builds as cloned.
+[![Release](https://img.shields.io/github/v/release/BupatiTegal/WA-GoGate)](https://github.com/BupatiTegal/WA-GoGate/releases/latest)
+[![Build Image](https://github.com/BupatiTegal/WA-GoGate/actions/workflows/build-docker-image.yaml/badge.svg)](https://github.com/BupatiTegal/WA-GoGate/actions/workflows/build-docker-image.yaml)
+[![Binary Release](https://github.com/BupatiTegal/WA-GoGate/actions/workflows/release.yml/badge.svg)](https://github.com/BupatiTegal/WA-GoGate/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENCE.txt)
 
 </div>
 
-[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-on%20GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/aldinokemal)
-[![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
+## Why WA GoGate
 
-## Support upstream GOWA
+- **Multi-device by design** — run several WhatsApp accounts on one server; pick the sender
+  per request with the `X-Device-Id` header.
+- **REST + MCP in one binary** — a full HTTP API for your apps, and a Model Context Protocol
+  endpoint so AI agents can operate WhatsApp with the same capabilities.
+- **Sticker packs, first-class** — send 1–60 stickers as a single addable pack (static or
+  animated), to chats and to channels, with cover art, publisher metadata, and scheduling.
+- **Channels included** — follow channels, read their messages, download their media, and
+  publish text and sticker packs to channels you administer.
+- **Status automation** — optionally view every new contact status the moment it arrives,
+  and react ❤️ to it, with two settings (`WHATSAPP_AUTO_VIEW_STATUS`,
+  `WHATSAPP_AUTO_LOVE_STATUS`). Regular chats are never touched.
+- **Scheduled sends** — one-off or repeating (daily, weekly, monthly), durable across
+  restarts, with retry semantics that never double-send under a fresh message id.
+- **Webhooks with signatures** — HMAC-SHA-256 signed events, per-device webhook URLs and
+  event filters.
+- **Small footprint** — a single Go binary (ARM and AMD64), SQLite storage, and efficient
+  memory use; happy on a Raspberry Pi or a modest VPS.
 
-**Does GOWA save you development time or power your business? Help sustain the upstream project through GitHub Sponsors.**
+## Quick start
 
-Sponsorship helps make time for:
+**Docker (recommended):**
 
-- Investigating bugs and keeping up with WhatsApp and whatsmeow changes.
-- Improving regression tests, documentation, and integration examples.
-- Reviewing contributions and preparing releases.
+```bash
+docker volume create wagagate-storages
+docker volume create wagagate-statics
+docker run --detach \
+  --publish 3000:3000 \
+  --name wa-gogate \
+  --restart always \
+  --volume wagagate-storages:/app/storages \
+  --volume wagagate-statics:/app/statics \
+  ghcr.io/bupatitegal/wa-gogate:latest \
+  rest
+```
 
-Monthly sponsorship helps make ongoing maintenance more sustainable. Individuals and teams are welcome.
+**Binary:** download from the [releases page](https://github.com/BupatiTegal/WA-GoGate/releases/latest),
+then run `./wa-gogate rest`.
 
-**[Sponsor GOWA on GitHub →](https://github.com/sponsors/aldinokemal)**
+**From source:**
 
-Not ready to sponsor? Reproducible bug reports, documentation improvements, and sharing GOWA also help.
+```bash
+git clone https://github.com/BupatiTegal/WA-GoGate
+cd WA-GoGate/src
+go build -o wa-gogate .
+./wa-gogate rest
+```
 
-### Supported by
+Then open `http://localhost:3000`, pair your WhatsApp account by scanning the QR code (or with
+a pairing code), and start sending. See [How to use](#how-to-use) for Docker Compose,
+production setups, and cross-compiling.
 
-<a href="https://www.navicat.com">
-  <img src="gallery/navicat.png" alt="Navicat" width="240">
-</a>
+> **Secure your gateway.** Before exposing WA GoGate beyond your own machine, set Basic Auth
+> credentials (`APP_BASIC_AUTH` or `--basic-auth`) with a strong, unique password, and serve
+> it over HTTPS (for example behind a reverse proxy). Never commit `.env` files, session
+> databases, or credentials to version control — WA GoGate's `.gitignore` already excludes
+> them; keep it that way.
 
----
+## WA GoGate extras
 
-![release version](https://img.shields.io/github/v/release/aldinokemal/go-whatsapp-web-multidevice)
-![Build Image](https://github.com/aldinokemal/go-whatsapp-web-multidevice/actions/workflows/build-docker-image.yaml/badge.svg)
-![Binary Release](https://github.com/aldinokemal/go-whatsapp-web-multidevice/actions/workflows/release.yml/badge.svg)
+WA GoGate builds on a battle-tested WhatsApp gateway core and adds the pieces channel and
+sticker workflows need:
 
-## ARM, AMD64, and MCP Support
-
-Download:
-
-- [Release](https://github.com/aldinokemal/go-whatsapp-web-multidevice/releases/latest)
-- [Docker Hub](https://hub.docker.com/r/aldinokemal2104/go-whatsapp-web-multidevice/tags)
-- [GitHub Container Registry](https://github.com/aldinokemal/go-whatsapp-web-multidevice/pkgs/container/go-whatsapp-web-multidevice)
+- **Sticker-pack sending** — `POST /send/sticker-pack` converts images and GIFs into a
+  WhatsApp sticker pack (512×512 WebP, animated GIFs preserved), uploads the pack thumbnail
+  WhatsApp requires, and delivers packs that render correctly in chats *and* channels.
+- **Channel publishing** — post text and sticker packs to WhatsApp channels by JID, with
+  read-back verification through `/newsletter/messages` and media download-back.
+- **Automatic status view & love** — `--auto-view-status` marks each incoming contact status
+  as viewed; `--auto-love-status` also reacts ❤️. Both are off by default, status-only, and
+  log every action.
+- **Vendored, patched whatsmeow** — the whatsmeow library lives under
+  `third_party/whatsmeow` with the small patch sticker-pack channel sends require
+  (sticker-pack media type, pack thumbnails, media-key uploads), so the repository builds
+  exactly as cloned.
 
 ## Documentation
 
-Read the detailed [upstream GOWA documentation](https://gowa-docs.mintlify.site/) for setup,
-authentication, device management, webhooks, examples, and the API reference.
-The documentation tracks `main`. Check the
-release notes and `GET /app/info` when using a pinned binary or container tag.
+- [OpenAPI](./docs/openapi.yaml) — the machine-readable REST contract.
+- [Webhook payloads](./docs/webhook-payload.md) — event schemas and signing.
+- [Experimental interactive messages](./docs/interactive-messages.md) — native-flow buttons,
+  location requests, and image carousels.
+- [MCP OAuth](./docs/mcp-oauth.md), [Chatwoot](./docs/chatwoot.md), [Neon](./docs/neon.md),
+  and [media storage](./docs/media-storage.md) — integration and operations guides.
+- The [upstream documentation](https://gowa-docs.mintlify.site/) remains a useful reference
+  for the shared gateway core (setup, authentication, device management, webhooks). Check
+  `GET /app/info` and the release notes when using a pinned binary or image tag.
 
-- [Experimental interactive messages](./docs/interactive-messages.md) covers native-flow buttons, location requests, and image carousels. `POST /send/interactive` (and MCP `whatsapp_send` `type: interactive`) is immediate-only; recipient compatibility varies.
-- [Webhook payloads](./docs/webhook-payload.md) describes event schemas and signing.
-- [Chatwoot](./docs/chatwoot.md), [MCP OAuth](./docs/mcp-oauth.md), [Neon](./docs/neon.md), and [media storage](./docs/media-storage.md) provide integration and operations guides.
-- [OpenAPI](./docs/openapi.yaml) defines the machine-readable REST contract, including `/send/interactive`.
+## Downloads
 
-## n8n Community Node
+- [Latest release](https://github.com/BupatiTegal/WA-GoGate/releases/latest) — binaries for
+  Linux, macOS, and Windows (ARM and AMD64).
+- [GitHub Container Registry](https://github.com/BupatiTegal/WA-GoGate/pkgs/container/wa-gogate)
+  — `ghcr.io/bupatitegal/wa-gogate`.
 
-- [n8n package](https://www.npmjs.com/package/@aldinokemal2104/n8n-nodes-gowa)
-- Go to **Settings → Community Nodes**, enter `@aldinokemal2104/n8n-nodes-gowa`, and select **Install**.
+## Acknowledgements
+
+WA GoGate stands on excellent open-source work. Heartfelt thanks to
+[GOWA](https://github.com/aldinokemal/go-whatsapp-web-multidevice) by aldinokemal, whose
+gateway core this project forks and extends, and to
+[whatsmeow](https://github.com/tulir/whatsmeow) by tulir, the WhatsApp protocol library that
+makes all of this possible. If WA GoGate saves you time, consider supporting the upstream
+projects too.
+
+<a href="https://www.navicat.com">
+  <img src="gallery/navicat.png" alt="Supported by Navicat" width="200">
+</a>
 
 ## Breaking Changes
 
 | Version | Area | Change |
 | --- | --- | --- |
-| v6 | CLI | Use `./whatsapp rest` for REST. This version used `./whatsapp mcp` for standalone MCP. |
-| v7 | Binaries | GoReleaser builds are available from the [GitHub releases](https://github.com/aldinokemal/go-whatsapp-web-multidevice/releases/latest). |
+| v6 | CLI | Use `./wa-gogate rest` for REST. This version used `./whatsapp mcp` for standalone MCP. |
+| v7 | Binaries | GoReleaser builds are available from the [GitHub releases](https://github.com/BupatiTegal/WA-GoGate/releases/latest). |
 | v8 | Multi-device API | Manage WhatsApp accounts under `/devices`. For device-scoped REST calls, use the `X-Device-Id` header or the `device_id` query parameter. A single registered device is selected by default. |
 | v8 | WebSocket | Connect to `/ws?device_id=<id>`. When Basic Auth is enabled, append `&authorization=<base64(user:pass)>` over TLS because the credential is visible in the URL. Dashboard events are broadcast to all authenticated subscribers. Use per-device webhooks for integrations that require account isolation. |
-| v8 | Remote UI | CORS allows the `Authorization` and `X-Device-Id` headers, so a standalone UI such as [gowa-ui](https://github.com/aldinokemal/gowa-ui) can call the API from another origin. `GET /app/info` exposes the version and media limits. |
+| v8 | Remote UI | CORS allows the `Authorization` and `X-Device-Id` headers, so a standalone UI can call the API from another origin. `GET /app/info` exposes the version and media limits. |
 | v8 | Webhooks | Payloads include a top-level `device_id` identifying the device that received the event. |
-| v9 | MCP | Run `./whatsapp rest` for both REST and MCP. MCP is available at `/mcp`. See the [MCP migration guide](#mcp-server-model-context-protocol). |
-| v9 | Web dashboard | The server downloads the latest [gowa-ui](https://github.com/aldinokemal/gowa-ui) release at startup, verifies its SHA-256 digest, caches `gowa-ui.html` under `storages/ui/`, and serves it at `/`. See [Web dashboard](#web-dashboard-gowa-ui) for `APP_UI_*` settings, pinning, and offline deployment. |
+| v9 | MCP | Run `./wa-gogate rest` for both REST and MCP. MCP is available at `/mcp`. See the [MCP migration guide](#mcp-server-model-context-protocol). |
+| v9 | Web dashboard | The server downloads the latest dashboard release at startup, verifies its SHA-256 digest, caches it under `storages/ui/`, and serves it at `/`. See [Web dashboard](#web-dashboard) for `APP_UI_*` settings, pinning, and offline deployment. |
 
 ## Features
 
@@ -119,7 +172,7 @@ release notes and `GET /app/info` when using a pinned binary or container tag.
 - **Avatar errors** — `GET /user/avatar` distinguishes `404 AVATAR_NOT_SET` from `403 AVATAR_HIDDEN`. Use the error code before invalidating a cached image.
 - **Send stickers** — Automatically convert images to WebP sticker format.
   - Supports JPG, JPEG, PNG, WebP, and GIF files or URLs. Single-frame GIFs produce static stickers.
-  - Animated GIFs require FFmpeg and webpmux. WA GoGate uses the system packages in `/usr/bin` on Linux and the standard Homebrew bin directory on macOS. For native Windows or custom installations, set `GOWA_STICKER_FFMPEG_PATH` and `GOWA_STICKER_WEBPMUX_PATH` to the absolute paths of the respective executables. On Unix, only the owner may have write access to each resolved executable and its containing directory. WA GoGate fits each frame on a transparent 512×512 canvas and preserves frame timing. GIF delays shorter than 20 ms use the usual 100 ms playback delay. Input is limited to 300 frames, 40 million cumulative canvas pixels, and the configured image size. The animated WebP limits below apply to the result.
+  - Animated GIFs require FFmpeg and webpmux. WA GoGate uses the system packages in `/usr/bin` on Linux and the standard Homebrew bin directory on macOS. For native Windows or custom installations, set `WAGOGATE_STICKER_FFMPEG_PATH` and `WAGOGATE_STICKER_WEBPMUX_PATH` to the absolute paths of the respective executables (the legacy `GOWA_STICKER_*` names are still honored when the new names are unset). On Unix, only the owner may have write access to each resolved executable and its containing directory. WA GoGate fits each frame on a transparent 512×512 canvas and preserves frame timing. GIF delays shorter than 20 ms use the usual 100 ms playback delay. Input is limited to 300 frames, 40 million cumulative canvas pixels, and the configured image size. The animated WebP limits below apply to the result.
   - Automatically resizes images to 512×512 pixels.
   - Preserves transparency in PNG images.
   - **Animated WebP stickers** are supported but must meet WhatsApp requirements:
@@ -403,7 +456,7 @@ Run `./whatsapp --help` to see all command-line flags.
 
 ### Basic
 
-1. Clone the repository: `git clone https://github.com/aldinokemal/go-whatsapp-web-multidevice`.
+1. Clone the repository: `git clone https://github.com/BupatiTegal/WA-GoGate`.
 2. Open the cloned directory in a terminal.
 3. Run `cd src`.
 4. Run `go run . rest`.
@@ -413,7 +466,7 @@ Run `./whatsapp --help` to see all command-line flags.
 
 Docker avoids the need to install Go, FFmpeg, and libwebp directly on the host.
 
-1. Clone the repository: `git clone https://github.com/aldinokemal/go-whatsapp-web-multidevice`.
+1. Clone the repository: `git clone https://github.com/BupatiTegal/WA-GoGate`.
 2. Open the cloned directory in a terminal.
 3. Copy the environment file: `cp src/.env.example src/.env`.
 4. Run `docker compose up -d --build`.
@@ -421,18 +474,18 @@ Docker avoids the need to install Go, FFmpeg, and libwebp directly on the host.
 
 ### Build your own binary
 
-1. Clone the repository: `git clone https://github.com/aldinokemal/go-whatsapp-web-multidevice`.
+1. Clone the repository: `git clone https://github.com/BupatiTegal/WA-GoGate`.
 2. Open the cloned directory in a terminal.
 3. Run `cd src`.
 4. Build the binary:
-   - Linux and macOS: `go build -o whatsapp`
-   - Windows (Command Prompt or PowerShell): `go build -o whatsapp.exe`
+   - Linux and macOS: `go build -o wa-gogate`
+   - Windows (Command Prompt or PowerShell): `go build -o wa-gogate.exe`
 5. Start the server:
-   - Linux and macOS: `./whatsapp rest`
-   - Windows: `.\whatsapp.exe rest`
+   - Linux and macOS: `./wa-gogate rest`
+   - Windows: `.\wa-gogate.exe rest`
 6. Open `http://localhost:3000` in a browser.
 
-Run `./whatsapp --help` (or `.\whatsapp.exe --help` on Windows) to see all flags. Run `./whatsapp version` to
+Run `./wa-gogate --help` (or `.\wa-gogate.exe --help` on Windows) to see all flags. Run `./wa-gogate version` to
 print only the version number (for example, `9.6.0`).
 
 ### Cross-compile for Raspberry Pi (ARM)
@@ -440,28 +493,28 @@ print only the version number (for example, `9.6.0`).
 To build for a Raspberry Pi or another ARM device without a C toolchain (CGO), use the `purego` build tag. This
 selects a pure-Go SQLite implementation.
 
-1. Clone the repository: `git clone https://github.com/aldinokemal/go-whatsapp-web-multidevice`.
+1. Clone the repository: `git clone https://github.com/BupatiTegal/WA-GoGate`.
 2. Open the cloned directory in a terminal.
 3. Run `cd src`.
 4. **Build for Raspberry Pi Zero / 1 (ARMv6):**
 
    ```bash
-   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -tags purego -o whatsapp-armv6
+   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -tags purego -o wa-gogate-armv6
    ```
 
 5. **Build for Raspberry Pi 2 / 3 / 4 (ARMv7 32-bit):**
 
    ```bash
-   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -tags purego -o whatsapp-armv7
+   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -tags purego -o wa-gogate-armv7
    ```
 
 6. Transfer the binary to your Pi, give it execution permission (`chmod +x`), and run it:
-   - If you built ARMv6: `./whatsapp-armv6 rest`
-   - If you built ARMv7: `./whatsapp-armv7 rest`
+   - If you built ARMv6: `./wa-gogate-armv6 rest`
+   - If you built ARMv7: `./wa-gogate-armv7 rest`
 
 ### MCP Server (Model Context Protocol)
 
-MCP is not a separate mode or process — it's served by the REST server itself. Whenever `./whatsapp rest` is
+MCP is not a separate mode or process — it's served by the REST server itself. Whenever `./wa-gogate rest` is
 running, the MCP endpoint is available at `http://<host>:<port><base-path>/mcp` (default
 `http://localhost:3000/mcp`) using the streamable HTTP transport. Disable it with `MCP_ENABLED=false` or
 `--mcp-enabled=false` (default: enabled).
@@ -574,149 +627,60 @@ subpath behavior, and the security model.
 
 #### Migrating from the standalone MCP mode
 
-- `./whatsapp mcp` → `./whatsapp rest` (MCP is now included automatically).
+- `./whatsapp mcp` → `./wa-gogate rest` (MCP is now included automatically).
 - `http://localhost:8080/sse` → `http://localhost:3000/mcp`.
 - 40 granular tools → 5 consolidated tools (agents choose actions through the `type`/`action` field).
 
 ### Production REST Server (Docker)
 
-Using Docker Hub:
+WA GoGate images are published to the GitHub Container Registry:
 
 ```bash
-docker volume create whatsapp-storages
-docker volume create whatsapp-statics
+docker volume create wagagate-storages
+docker volume create wagagate-statics
 docker run --detach \
   --publish 3000:3000 \
-  --name whatsapp \
+  --name wa-gogate \
   --restart always \
-  --volume whatsapp-storages:/app/storages \
-  --volume whatsapp-statics:/app/statics \
-  aldinokemal2104/go-whatsapp-web-multidevice \
-  rest --autoreply="Don't reply to this message, please"
-```
-
-Using GitHub Container Registry:
-
-```bash
-docker volume create whatsapp-storages
-docker volume create whatsapp-statics
-docker run --detach \
-  --publish 3000:3000 \
-  --name whatsapp \
-  --restart always \
-  --volume whatsapp-storages:/app/storages \
-  --volume whatsapp-statics:/app/statics \
-  ghcr.io/aldinokemal/go-whatsapp-web-multidevice \
+  --volume wagagate-storages:/app/storages \
+  --volume wagagate-statics:/app/statics \
+  ghcr.io/bupatitegal/wa-gogate:latest \
   rest --autoreply="Don't reply to this message, please"
 ```
 
 ### Production REST Server (Docker Compose)
 
-Create a `docker-compose.yml` file with one of the following configurations.
-
-Using Docker Hub:
+Create a `docker-compose.yml` file:
 
 ```yml
 services:
-  whatsapp:
-    image: aldinokemal2104/go-whatsapp-web-multidevice
-    container_name: whatsapp
+  wa-gogate:
+    image: ghcr.io/bupatitegal/wa-gogate:latest
+    container_name: wa-gogate
     restart: always
     ports:
       - "3000:3000"
     volumes:
-      - whatsapp_storages:/app/storages
-      - whatsapp_statics:/app/statics
-    command:
-      - rest
-      - --basic-auth=admin:admin
-      - --port=3000
-      - --os=Chrome
-      - --account-validation=false
-
-volumes:
-  whatsapp_storages:
-  whatsapp_statics:
-```
-
-Using GitHub Container Registry:
-
-```yml
-services:
-  whatsapp:
-    image: ghcr.io/aldinokemal/go-whatsapp-web-multidevice
-    container_name: whatsapp
-    restart: always
-    ports:
-      - "3000:3000"
-    volumes:
-      - whatsapp_storages:/app/storages
-      - whatsapp_statics:/app/statics
-    command:
-      - rest
-      - --basic-auth=admin:admin
-      - --port=3000
-      - --os=Chrome
-      - --account-validation=false
-
-volumes:
-  whatsapp_storages:
-  whatsapp_statics:
-```
-
-Using environment variables with Docker Hub:
-
-```yml
-services:
-  whatsapp:
-    image: aldinokemal2104/go-whatsapp-web-multidevice
-    container_name: whatsapp
-    restart: always
-    ports:
-      - "3000:3000"
-    volumes:
-      - whatsapp_storages:/app/storages
-      - whatsapp_statics:/app/statics
+      - wagagate_storages:/app/storages
+      - wagagate_statics:/app/statics
     environment:
-      - APP_BASIC_AUTH=admin:admin
+      # Set a strong, unique password. Keep real credentials in an
+      # untracked .env file or your secret manager — never in git.
+      - APP_BASIC_AUTH=yourUsername:yourStrongPassword
       - APP_PORT=3000
-      - APP_OS=Chrome
+      - APP_OS=WA GoGate
       - WHATSAPP_ACCOUNT_VALIDATION=false
 
 volumes:
-  whatsapp_storages:
-  whatsapp_statics:
+  wagagate_storages:
+  wagagate_statics:
 ```
 
-Using environment variables with GitHub Container Registry:
-
-```yml
-services:
-  whatsapp:
-    image: ghcr.io/aldinokemal/go-whatsapp-web-multidevice
-    container_name: whatsapp
-    restart: always
-    ports:
-      - "3000:3000"
-    volumes:
-      - whatsapp_storages:/app/storages
-      - whatsapp_statics:/app/statics
-    environment:
-      - APP_BASIC_AUTH=admin:admin
-      - APP_PORT=3000
-      - APP_OS=Chrome
-      - WHATSAPP_ACCOUNT_VALIDATION=false
-
-volumes:
-  whatsapp_storages:
-  whatsapp_statics:
-```
-
-Start the selected stack with `docker compose up -d`.
+Start the stack with `docker compose up -d`.
 
 ### Production Server (Binary)
 
-Download a binary from the [releases page](https://github.com/aldinokemal/go-whatsapp-web-multidevice/releases), then
+Download a binary from the [releases page](https://github.com/BupatiTegal/WA-GoGate/releases/latest), then
 run it with the `rest` subcommand.
 
 You may also fork or modify the source code.
@@ -873,10 +837,11 @@ You may also fork or modify the source code.
 - Successful MCP setup
   ![Success MCP](https://i.ibb.co/1fCx0Myc/mcpsuccess.png)
 
-### Web dashboard (gowa-ui)
+### Web dashboard
 
-The dashboard lives in its own repository: [aldinokemal/gowa-ui](https://github.com/aldinokemal/gowa-ui). Each
-gowa-ui release publishes a single self-contained `gowa-ui.html`; the server downloads the latest release at
+The dashboard is a single self-contained HTML file published by the
+[aldinokemal/gowa-ui](https://github.com/aldinokemal/gowa-ui) project. Each release publishes a
+`gowa-ui.html`; the server downloads the latest release at
 startup (and every `APP_UI_UPDATE_INTERVAL`, which defaults to 3h), verifies its SHA-256 digest, caches it under
 `storages/ui/`, and serves it at `/` behind Basic Auth.
 
@@ -911,4 +876,11 @@ export CGO_CFLAGS_ALLOW="-Xpreprocessor"
 
 - This project is unofficial and not affiliated with WhatsApp.
 - Use the official WhatsApp Business Platform when you require a supported, production-grade integration.
+- Never commit credentials, `.env` files, session databases, or cookies to version control.
+  WA GoGate's `.gitignore` excludes them; keep real secrets in untracked local files or a
+  secret manager.
 - This project follows the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
+## License
+
+WA GoGate is released under the [MIT License](./LICENCE.txt).

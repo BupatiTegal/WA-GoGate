@@ -41,7 +41,7 @@ jobs:
         run: |
           cat > /tmp/.goreleaser-linux-windows.yml << 'EOF'
           version: 2
-          project_name: whatsapp
+          project_name: wa-gogate
 
           builds:
             - id: linux-amd64
@@ -55,7 +55,7 @@ jobs:
               goarch:
                 - amd64
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}"
+              binary: "wa-gogate"
               
             - id: linux-arm64
               dir: ./src
@@ -68,7 +68,7 @@ jobs:
               goarch:
                 - arm64
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}"
+              binary: "wa-gogate"
 
             - id: linux-armv7
               dir: ./src
@@ -83,7 +83,7 @@ jobs:
               goarm:
                 - "7"
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}v{{ .Arm }}"
+              binary: "wa-gogate"
               
             - id: linux-386
               dir: ./src
@@ -96,7 +96,7 @@ jobs:
               goarch:
                 - "386"
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}"
+              binary: "wa-gogate"
               
             - id: windows-amd64
               dir: ./src
@@ -109,7 +109,7 @@ jobs:
               goarch:
                 - amd64
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}"
+              binary: "wa-gogate"
               
             - id: windows-386
               dir: ./src
@@ -122,7 +122,7 @@ jobs:
               goarch:
                 - "386"
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}"
+              binary: "wa-gogate"
 
           archives:
             - id: binaries
@@ -143,8 +143,8 @@ jobs:
           release:
             draft: false
             github:
-              owner: "aldinokemal"
-              name: "go-whatsapp-web-multidevice"
+              owner: "BupatiTegal"
+              name: "WA-GoGate"
           EOF
 
       - name: Run GoReleaser for Linux/Windows
@@ -175,7 +175,7 @@ jobs:
         run: |
           cat > /tmp/.goreleaser-macos.yml << 'EOF'
           version: 2
-          project_name: whatsapp
+          project_name: wa-gogate
 
           builds:
             - id: darwin-amd64
@@ -188,7 +188,7 @@ jobs:
               goarch:
                 - amd64
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}"
+              binary: "wa-gogate"
               
             - id: darwin-arm64
               dir: ./src
@@ -200,7 +200,7 @@ jobs:
               goarch:
                 - arm64
               ldflags: -s -w
-              binary: "{{ .Os }}-{{ .Arch }}"
+              binary: "wa-gogate"
 
           archives:
             - id: binaries
@@ -217,8 +217,8 @@ jobs:
           release:
             draft: false
             github:
-              owner: "aldinokemal"
-              name: "go-whatsapp-web-multidevice"
+              owner: "BupatiTegal"
+              name: "WA-GoGate"
           EOF
 
       - name: Run GoReleaser for macOS
@@ -226,14 +226,3 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: goreleaser release --config /tmp/.goreleaser-macos.yml --clean --timeout 60m --skip=validate
 
-  release-sdks:
-    if: github.event_name == 'push'
-    needs: [build-linux-windows, build-macos]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-sdks.yml
-    with:
-      tag: ${{ github.ref_name }}
-      sha: ${{ github.sha }}
-    secrets:
-      SDK_RELEASE_APP_PRIVATE_KEY: ${{ secrets.SDK_RELEASE_APP_PRIVATE_KEY }}
