@@ -275,7 +275,10 @@ func convertGIFSticker(ctx context.Context, input, output string, delays []int) 
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	args := []string{"-v", "error", "-nostdin", "-y", "-xerror", "-f", "gif", "-ignore_loop", "1", "-i", input,
-		"-vf", "scale='clip(round(512*a),1,512)':'clip(round(512/a),1,512)',format=rgba,pad=512:512:-1:-1:color=black@0",
+		// yuva420p keeps the GIF alpha channel; rgba makes the libwebp encoder
+		// fall back to opaque yuv420p, and WhatsApp rejects animated stickers
+		// without transparency.
+		"-vf", "scale='clip(round(512*a),1,512)':'clip(round(512/a),1,512)',format=yuva420p,pad=512:512:-1:-1:color=black@0",
 		"-frames:v", strconv.Itoa(len(delays)), "-c:v", "libwebp", "-q:v", "40", "-loop", "0", "-enc_time_base", "1:100"}
 	run := func(syncFlag, syncMode string) error {
 		_, err := stickerToolOutput(exec.CommandContext(ctx, stickerFFmpeg, append(args, syncFlag, syncMode, output)...), ffmpegPathEnv)

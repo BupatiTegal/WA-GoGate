@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -16,8 +15,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,17 +61,14 @@ func TestBuildStickerPackZip(t *testing.T) {
 	built, err := buildStickerPackZip("pack-1", stickers, tray)
 	require.NoError(t, err)
 	require.Equal(t, "pack-1.png", built.trayIconFileName)
-	require.Equal(t, uint64(len("webp-one")+len("webp-two-two")+len(tray)), built.packSize)
+	require.Equal(t, uint64(len(built.zipBytes)), built.packSize)
 
 	// File names carry the sticker SHA-256 the way WhatsApp clients name
-	// pack members: index + URL-escaped base64 hash.
+	// pack members: base64 hash with "/" replaced by "-".
 	for i, sticker := range stickers {
 		name := built.fileNames[i]
-		require.True(t, len(name) > 3 && name[:3] == fmt.Sprintf("%02d_", i), name)
-		escaped := name[3 : len(name)-len(".webp")]
-		decoded, err := url.QueryUnescape(escaped)
-		require.NoError(t, err)
-		hash, err := base64.StdEncoding.DecodeString(decoded)
+		encoded := name[:len(name)-len(".webp")]
+		hash, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(encoded, "-", "/"))
 		require.NoError(t, err)
 		sum := sha256.Sum256(sticker.webp)
 		require.Equal(t, sum[:], hash)
@@ -83,7 +79,7 @@ func TestBuildStickerPackZip(t *testing.T) {
 	require.Len(t, reader.File, 3)
 	wantContents := [][]byte{stickers[0].webp, stickers[1].webp, tray}
 	for i, file := range reader.File {
-		require.Equal(t, uint16(zip.Store), file.Method)
+		require.Equal(t, uint16(zip.Deflate), file.Method)
 		rc, err := file.Open()
 		require.NoError(t, err)
 		content, err := io.ReadAll(rc)
@@ -93,6 +89,55 @@ func TestBuildStickerPackZip(t *testing.T) {
 	}
 	require.Equal(t, built.fileNames[0], reader.File[0].Name)
 	require.Equal(t, built.trayIconFileName, reader.File[2].Name)
+}
+
+func TestInjectWebPEXIF(t *testing.T) {
+	exif, err := buildStickerEXIF("pack-9", "Cats", "Me")
+	require.NoError(t, err)
+	require.Equal(t, []byte{'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x41, 0x57, 7, 0}, exif[:14])
+	require.Contains(t, string(exif), `"sticker-pack-id":"pack-9"`)
+
+	makeWebP := func(chunks ...[]byte) []byte {
+		var buf bytes.Buffer
+		buf.WriteString("RIFF\x00\x00\x00\x00WEBP")
+		for _, c := range chunks {
+			buf.Write(c)
+		}
+		out := buf.Bytes()
+		out[4] = byte(len(out) - 8)
+		return out
+	}
+	chunk := func(fourcc string, data []byte) []byte {
+		out := append([]byte(fourcc), byte(len(data)), 0, 0, 0)
+		out = append(out, data...)
+		if len(data)%2 == 1 {
+			out = append(out, 0)
+		}
+		return out
+	}
+	vp8x := chunk("VP8X", []byte{0x10, 0, 0, 0, 0xff, 0x01, 0x00, 0xff, 0x01, 0x00})
+	vp8 := chunk("VP8 ", []byte{1, 2, 3, 4})
+
+	injected, err := injectWebPEXIF(makeWebP(vp8x, vp8), exif)
+	require.NoError(t, err)
+	require.Equal(t, byte(0x18), injected[20], "alpha + EXIF flags")
+	require.Contains(t, string(injected), "EXIF")
+	require.Contains(t, string(injected), `"sticker-pack-id":"pack-9"`)
+	require.Equal(t, len(injected)-8, int(injected[4])|int(injected[5])<<8|int(injected[6])<<16|int(injected[7])<<24)
+
+	// Re-injecting replaces the EXIF chunk instead of duplicating it.
+	again, err := injectWebPEXIF(injected, exif)
+	require.NoError(t, err)
+	require.Equal(t, len(injected), len(again))
+
+	// A simple VP8 file without VP8X gains one.
+	plain, err := injectWebPEXIF(makeWebP(vp8), exif)
+	require.NoError(t, err)
+	require.Equal(t, "VP8X", string(plain[12:16]))
+	require.Equal(t, byte(0x08), plain[20])
+
+	_, err = injectWebPEXIF([]byte("not a webp"), exif)
+	require.Error(t, err)
 }
 
 func TestStickerPackTrayAndThumbnail(t *testing.T) {
@@ -202,7 +247,7 @@ func TestSendStickerPack(t *testing.T) {
 	require.Equal(t, "Me", pack.GetPublisher())
 	require.Equal(t, "Cat stickers", pack.GetPackDescription())
 	require.Equal(t, "new pack", pack.GetCaption())
-	require.Equal(t, waE2E.StickerPackMessage_THIRD_PARTY, pack.GetStickerPackOrigin())
+	require.Equal(t, waE2E.StickerPackMessage_USER_CREATED, pack.GetStickerPackOrigin())
 	require.Equal(t, "test-pack.png", pack.GetTrayIconFileName())
 	require.Equal(t, uint64(len(capture.zipBytes)), pack.GetFileLength())
 	require.Len(t, pack.GetStickers(), 3)
@@ -216,20 +261,28 @@ func TestSendStickerPack(t *testing.T) {
 	reader, err := zip.NewReader(bytes.NewReader(capture.zipBytes), int64(len(capture.zipBytes)))
 	require.NoError(t, err)
 	require.Len(t, reader.File, 4)
-	var entrySum uint64
 	for i, file := range reader.File {
 		rc, err := file.Open()
 		require.NoError(t, err)
 		content, err := io.ReadAll(rc)
 		require.NoError(t, err)
 		require.NoError(t, rc.Close())
-		entrySum += uint64(len(content))
 		if i < 3 {
 			require.Equal(t, pack.GetStickers()[i].GetFileName(), file.Name)
 			cfg, err := webp.DecodeConfig(bytes.NewReader(content))
 			require.NoError(t, err)
 			require.Equal(t, 512, cfg.Width)
 			require.Equal(t, 512, cfg.Height)
+			// Every pack member carries the pack EXIF metadata clients
+			// register stickers by, with the VP8X EXIF flag set.
+			require.Contains(t, string(content), `"sticker-pack-id":"test-pack"`)
+			require.Contains(t, string(content), `"sticker-pack-name":"Cats"`)
+			require.Contains(t, string(content), `"sticker-pack-publisher":"Me"`)
+			require.Contains(t, string(content), `"is-from-user-created-pack":1`)
+			require.Equal(t, byte(0x08), content[20]&0x08)
+			// The file name is the dash-base64 SHA-256 of the final bytes.
+			sum := sha256.Sum256(content)
+			require.Equal(t, strings.ReplaceAll(base64.StdEncoding.EncodeToString(sum[:]), "/", "-")+".webp", file.Name)
 		} else {
 			require.Equal(t, "test-pack.png", file.Name)
 			trayImg, err := png.Decode(bytes.NewReader(content))
@@ -237,7 +290,7 @@ func TestSendStickerPack(t *testing.T) {
 			require.Equal(t, stickerPackTraySize, trayImg.Bounds().Dx())
 		}
 	}
-	require.Equal(t, entrySum, pack.GetStickerPackSize())
+	require.Equal(t, uint64(len(capture.zipBytes)), pack.GetStickerPackSize())
 }
 
 func TestSendStickerPackThumbnailSeam(t *testing.T) {
@@ -273,7 +326,7 @@ func TestSendStickerPackThumbnailSeam(t *testing.T) {
 	require.Equal(t, uint32(stickerPackThumbnailSize), pack.GetThumbnailHeight())
 	require.Equal(t, pack.GetMediaKey(), thumbKey, "thumbnail must reuse the pack media key")
 	sum := sha256.Sum256(thumbBytes)
-	require.Equal(t, hex.EncodeToString(sum[:]), pack.GetImageDataHash())
+	require.Equal(t, base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(sum[:]))), pack.GetImageDataHash())
 	thumbImg, err := jpeg.Decode(bytes.NewReader(thumbBytes))
 	require.NoError(t, err)
 	require.Equal(t, stickerPackThumbnailSize, thumbImg.Bounds().Dx())

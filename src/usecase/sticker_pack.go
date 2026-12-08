@@ -6,14 +6,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"mime/multipart"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,11 +38,13 @@ import (
 // Sticker pack wire format, verified against the whatsmeow version pinned in
 // go.mod (proto/waE2E StickerPackMessage and StickerPackMessage_Sticker,
 // download.go MediaStickerPack "WhatsApp Sticker Pack Keys" / MMS type
-// "sticker-pack") and a StickerPackMessage captured from a WhatsApp client
-// (WhiskeySockets/Baileys#1354): the pack archive is a stored (uncompressed)
-// ZIP holding one WebP per sticker plus the tray icon, sticker file names
-// carry the sticker's SHA-256, and stickerPackSize is the sum of the archive
-// entry sizes while fileLength is the archive length.
+// "sticker-pack") and a working pack captured from a WhatsApp client
+// (2026-12-08): the pack archive is a deflated ZIP holding one WebP per
+// sticker plus the tray icon, sticker file names are the base64 SHA-256 of
+// the sticker bytes with "/" replaced by "-", and stickerPackSize is the
+// archive length. An earlier stored-ZIP variant with index-prefixed,
+// URL-escaped names was rejected by WhatsApp clients (blank sticker tiles,
+// pack cannot be added).
 const (
 	stickerPackTraySize      = 96
 	stickerPackThumbnailSize = 252
@@ -80,22 +83,132 @@ type packSticker struct {
 }
 
 // stickerPackFileName names a pack member the way WhatsApp clients do: the
-// sticker index plus the URL-escaped base64 SHA-256 of its WebP bytes.
-func stickerPackFileName(index int, webp []byte) string {
+// base64 SHA-256 of its WebP bytes with "/" replaced by "-" so the name is
+// safe as a file name. Clients recompute this name from the sticker bytes
+// and reject packs whose names do not match.
+func stickerPackFileName(webp []byte) string {
 	sum := sha256.Sum256(webp)
-	return fmt.Sprintf("%02d_%s.webp", index, url.QueryEscape(base64.StdEncoding.EncodeToString(sum[:])))
+	return strings.ReplaceAll(base64.StdEncoding.EncodeToString(sum[:]), "/", "-") + ".webp"
+}
+
+// stickerEXIFMetadata is the JSON WhatsApp stores in a sticker's WebP EXIF
+// chunk (TIFF tag 0x5741). Clients register pack stickers by the pack ID in
+// this metadata, so every pack member must carry it with the pack's ID.
+type stickerEXIFMetadata struct {
+	PackID                string `json:"sticker-pack-id"`
+	PackName              string `json:"sticker-pack-name"`
+	Publisher             string `json:"sticker-pack-publisher"`
+	IsFromUserCreatedPack int    `json:"is-from-user-created-pack"`
+}
+
+// buildStickerEXIF renders the EXIF payload client-built stickers carry: a
+// little-endian TIFF header with a single 0x5741 entry whose value is the
+// metadata JSON at offset 22.
+func buildStickerEXIF(packID, name, publisher string) ([]byte, error) {
+	payload, err := json.Marshal(stickerEXIFMetadata{
+		PackID: packID, PackName: name, Publisher: publisher, IsFromUserCreatedPack: 1,
+	})
+	if err != nil {
+		return nil, pkgError.InternalServerError(fmt.Sprintf("failed to encode sticker EXIF metadata: %v", err))
+	}
+	exif := make([]byte, 0, 22+len(payload))
+	exif = append(exif, 'I', 'I', 42, 0, 8, 0, 0, 0) // TIFF header, first IFD at 8
+	exif = append(exif, 1, 0)                        // one IFD entry
+	exif = append(exif, 0x41, 0x57, 7, 0)            // tag 0x5741, type undefined
+	exif = binary.LittleEndian.AppendUint32(exif, uint32(len(payload)))
+	exif = binary.LittleEndian.AppendUint32(exif, 22) // value offset
+	exif = append(exif, payload...)
+	return exif, nil
+}
+
+// injectWebPEXIF returns webp with the EXIF chunk set to exif, replacing any
+// existing EXIF chunk and setting the VP8X EXIF flag. Pack stickers are
+// 512x512; a synthesized VP8X (for simple VP8/VP8L files without one) uses
+// that canvas and carries the alpha/animation flags the chunks imply.
+func injectWebPEXIF(webp, exif []byte) ([]byte, error) {
+	if len(webp) < 12 || string(webp[:4]) != "RIFF" || string(webp[8:12]) != "WEBP" {
+		return nil, pkgError.InternalServerError("sticker is not a WebP file")
+	}
+	type chunk struct {
+		fourcc string
+		data   []byte
+	}
+	var chunks []chunk
+	hasAlpha, hasAnim := false, false
+	vp8xIndex := -1
+	for offset := 12; offset+8 <= len(webp); {
+		fourcc := string(webp[offset : offset+4])
+		size := int(binary.LittleEndian.Uint32(webp[offset+4 : offset+8]))
+		if size < 0 || offset+8+size > len(webp) {
+			return nil, pkgError.InternalServerError("sticker WebP chunk is truncated")
+		}
+		data := webp[offset+8 : offset+8+size]
+		switch fourcc {
+		case "EXIF":
+			// replaced below
+		case "VP8X":
+			vp8xIndex = len(chunks)
+			chunks = append(chunks, chunk{fourcc, append([]byte(nil), data...)})
+		case "ALPH":
+			hasAlpha = true
+			chunks = append(chunks, chunk{fourcc, data})
+		case "ANIM", "ANMF":
+			hasAnim = true
+			chunks = append(chunks, chunk{fourcc, data})
+		default:
+			chunks = append(chunks, chunk{fourcc, data})
+		}
+		offset += 8 + size
+		if size%2 == 1 {
+			offset++
+		}
+	}
+	if vp8xIndex >= 0 {
+		if len(chunks[vp8xIndex].data) < 10 {
+			return nil, pkgError.InternalServerError("sticker WebP VP8X chunk is truncated")
+		}
+		chunks[vp8xIndex].data[0] |= 0x08 // EXIF flag
+	} else {
+		flags := byte(0x08)
+		if hasAlpha {
+			flags |= 0x10
+		}
+		if hasAnim {
+			flags |= 0x02
+		}
+		vp8x := []byte{flags, 0, 0, 0, 0xff, 0x01, 0x00, 0xff, 0x01, 0x00} // 512x512 canvas
+		chunks = append([]chunk{{"VP8X", vp8x}}, chunks...)
+	}
+	chunks = append(chunks, chunk{"EXIF", exif})
+
+	var out bytes.Buffer
+	out.WriteString("RIFF")
+	out.Write([]byte{0, 0, 0, 0}) // RIFF size, patched below
+	out.WriteString("WEBP")
+	for _, c := range chunks {
+		out.WriteString(c.fourcc)
+		_ = binary.Write(&out, binary.LittleEndian, uint32(len(c.data)))
+		out.Write(c.data)
+		if len(c.data)%2 == 1 {
+			out.WriteByte(0)
+		}
+	}
+	bytesOut := out.Bytes()
+	binary.LittleEndian.PutUint32(bytesOut[4:8], uint32(len(bytesOut)-8))
+	return bytesOut, nil
 }
 
 type builtStickerPack struct {
 	zipBytes         []byte
-	packSize         uint64 // sum of archive entry sizes
+	packSize         uint64 // archive length
 	fileNames        []string
 	trayIconFileName string
 }
 
-// buildStickerPackZip packs the stickers and tray icon into the stored ZIP
-// archive a StickerPackMessage carries. Entries keep sticker order, with the
-// tray icon last.
+// buildStickerPackZip packs the stickers and tray icon into the ZIP archive
+// a StickerPackMessage carries. Entries are deflated like client-built packs,
+// keep sticker order, with the tray icon last. stickerPackSize is the
+// archive length, matching client packs.
 func buildStickerPackZip(packID string, stickers []packSticker, trayPNG []byte) (*builtStickerPack, error) {
 	if len(stickers) == 0 {
 		return nil, pkgError.ValidationError("sticker pack must contain at least one sticker")
@@ -103,9 +216,9 @@ func buildStickerPackZip(packID string, stickers []packSticker, trayPNG []byte) 
 	built := &builtStickerPack{trayIconFileName: packID + ".png"}
 	var buf bytes.Buffer
 	archive := zip.NewWriter(&buf)
-	modified := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	modified := time.Now()
 	writeEntry := func(name string, data []byte) error {
-		header := &zip.FileHeader{Name: name, Method: zip.Store, Modified: modified}
+		header := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: modified}
 		writer, err := archive.CreateHeader(header)
 		if err != nil {
 			return err
@@ -113,11 +226,10 @@ func buildStickerPackZip(packID string, stickers []packSticker, trayPNG []byte) 
 		if _, err := writer.Write(data); err != nil {
 			return err
 		}
-		built.packSize += uint64(len(data))
 		return nil
 	}
 	for i, sticker := range stickers {
-		name := stickerPackFileName(i, sticker.webp)
+		name := stickerPackFileName(sticker.webp)
 		if err := writeEntry(name, sticker.webp); err != nil {
 			return nil, pkgError.InternalServerError(fmt.Sprintf("failed to pack sticker %d: %v", i+1, err))
 		}
@@ -130,6 +242,7 @@ func buildStickerPackZip(packID string, stickers []packSticker, trayPNG []byte) 
 		return nil, pkgError.InternalServerError(fmt.Sprintf("failed to finish sticker pack archive: %v", err))
 	}
 	built.zipBytes = buf.Bytes()
+	built.packSize = uint64(len(built.zipBytes))
 	return built, nil
 }
 
@@ -199,6 +312,21 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 		sources = append(sources, stickerSource{url: stickerURL})
 	}
 
+	packID := strings.TrimSpace(request.PackID)
+	if packID == "" {
+		packID = uuid.NewString()
+	}
+	name := strings.TrimSpace(request.Name)
+	if name == "" {
+		name = defaultStickerPackName
+	}
+	// Every pack member carries the pack's EXIF metadata; clients register
+	// the stickers under this pack ID and reject packs without it.
+	exif, err := buildStickerEXIF(packID, name, request.Publisher)
+	if err != nil {
+		return response, err
+	}
+
 	stickers := make([]packSticker, 0, len(sources))
 	for i, source := range sources {
 		sub := filepath.Join(dir, fmt.Sprintf("sticker-%02d", i))
@@ -214,6 +342,10 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 			if _, ok := err.(pkgError.ValidationError); ok {
 				return response, pkgError.ValidationError(fmt.Sprintf("sticker %d: %s", i+1, err.Error()))
 			}
+			return response, err
+		}
+		webp, err = injectWebPEXIF(webp, exif)
+		if err != nil {
 			return response, err
 		}
 		emojis := []string{defaultStickerEmoji}
@@ -241,10 +373,6 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 		thumbnailJPEG = nil
 	}
 
-	packID := strings.TrimSpace(request.PackID)
-	if packID == "" {
-		packID = uuid.NewString()
-	}
 	built, err := buildStickerPackZip(packID, stickers, trayPNG)
 	if err != nil {
 		return response, err
@@ -258,10 +386,6 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 		return response, pkgError.WaUploadMediaError(fmt.Sprintf("failed to upload sticker pack: %v", err))
 	}
 
-	name := strings.TrimSpace(request.Name)
-	if name == "" {
-		name = defaultStickerPackName
-	}
 	packMsg := &waE2E.StickerPackMessage{
 		StickerPackID:     proto.String(packID),
 		Name:              proto.String(name),
@@ -275,7 +399,7 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 		MediaKeyTimestamp: proto.Int64(time.Now().Unix()),
 		TrayIconFileName:  proto.String(built.trayIconFileName),
 		StickerPackSize:   proto.Uint64(built.packSize),
-		StickerPackOrigin: waE2E.StickerPackMessage_THIRD_PARTY.Enum(),
+		StickerPackOrigin: waE2E.StickerPackMessage_USER_CREATED.Enum(),
 	}
 	if request.Caption != "" {
 		packMsg.Caption = proto.String(request.Caption)
@@ -308,6 +432,11 @@ func (service serviceSend) SendStickerPack(ctx context.Context, request domainSe
 		packMsg.ContextInfo.Expiration = proto.Uint32(uint32(*request.BaseRequest.Duration))
 	}
 	packMsg.ContextInfo = service.mergeReplyContext(ctx, packMsg.ContextInfo, request.ReplyMessageID, dataWaRecipient)
+	if packMsg.ContextInfo == nil {
+		// Real client packs always carry a contextInfo (empty mention lists);
+		// match that shape.
+		packMsg.ContextInfo = &waE2E.ContextInfo{}
+	}
 
 	msg := &waE2E.Message{StickerPackMessage: packMsg}
 	content := fmt.Sprintf("🎨 Sticker Pack: %s", name)
@@ -353,7 +482,8 @@ func (service serviceSend) attachStickerPackThumbnail(ctx context.Context, clien
 	}
 	packMsg.ThumbnailWidth = proto.Uint32(stickerPackThumbnailSize)
 	packMsg.ThumbnailHeight = proto.Uint32(stickerPackThumbnailSize)
-	packMsg.ImageDataHash = proto.String(hex.EncodeToString(sum[:]))
+	// Client packs carry imageDataHash as base64 of the hex SHA-256.
+	packMsg.ImageDataHash = proto.String(base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString(sum[:]))))
 }
 
 // stickerPackCoverImage decodes the pack cover still image: the explicit
